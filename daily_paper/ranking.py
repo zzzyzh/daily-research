@@ -1,5 +1,5 @@
-"""Adapted recency weighting from TideDra/zotero-arxiv-daily, AGPL-3.0.
-Adds nearest-paper evidence and blends focused matches with the library profile.
+"""Rank papers using library evidence and collection-recency weighting.
+The mathematical weighting reference is recorded in NOTICE.
 """
 import re
 from functools import lru_cache

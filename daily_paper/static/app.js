@@ -10,7 +10,7 @@ const stepNames={papers:'抓取与推荐论文',ideas:'生成与审阅 Idea',exp
 const stepStates={pending:'待运行',running:'进行中',done:'已完成',warning:'有提醒',failed:'失败',skipped:'已跳过'};
 const runStates={idle:'尚未运行',running:'运行中',completed:'已完成',completed_with_warnings:'完成，有提醒',error:'失败',interrupted:'已中断'};
 const state={view:'today',day:'',papers:[],history:{days:[],runs:[]},status:null,query:'',sort:'score',filter:'all',hideRead:false,limit:30,startingWorkflow:false,startingIdeas:false,expandedReasons:new Set(),ideaRecord:null,ideaJob:{running:false},dayWorkflow:null,exportResult:null};
-const activity={days:365,metric:'tokens',selected:'',report:null,error:''};
+const activity={mode:'year',year:null,month:'',days:365,metric:'tokens',selected:'',report:null,error:''};
 const activityMetrics={
  tokens:{label:'模型用量',unit:'tokens',basis:'按每日流程实际启动的日期，汇总流程中已记录的 token 用量。'},
  papers:{label:'抓取论文',unit:'篇',basis:'按归档日期统计当天抓取并归档的论文。'},
@@ -19,6 +19,12 @@ const activityMetrics={
  ideas:{label:'研究 Idea',unit:'个',basis:'按论文归档日期统计该日保存的研究 Idea。'},
  runs:{label:'运行流程',unit:'次',basis:'按实际开始执行的日期统计每日流程。'}
 };
+function statsPath(today){
+ if(activity.mode==='rolling')return '/stats?days='+activity.days;
+ if(activity.mode==='year')return '/stats?year='+(activity.year||Number(today.slice(0,4)));
+ const [year,month]=(activity.month||today.slice(0,7)).split('-').map(Number);
+ return '/stats?year='+year+'&month='+month;
+}
 let viewRevision=0, startRevision=0, loadingView=false, polling=false, lastWorkflowMarkup='';
 async function api(path,options={}){
  const init={...options};if(init.body&&!(init.body instanceof FormData)){init.headers={'Content-Type':'application/json',...init.headers};init.body=JSON.stringify(init.body)}
@@ -58,7 +64,20 @@ function workflowExport(kind,result){
 function renderWorkflow(){
  const current=state.status?.workflow;
  const run=current?.running||current?.day===state.day?current:state.dayWorkflow;
- if(!run)return;
+ const compact=state.view==='ideas';
+ $('#workflow-panel').hidden=compact;
+ $('#idea-workflow').hidden=!compact;
+ if(compact){
+  $('#workflow-wrap').hidden=!run?.running;
+  if(run?.running){
+   const step=run.steps?.find(s=>s.status==='running');
+   const message=[run.day,stepNames[step?.id]].filter(Boolean).join(' · ');
+   const stage=$('#idea-workflow-stage');
+   if(stage.textContent!==message)stage.textContent=message;
+  }
+  return;
+ }
+ if(!run){$('#workflow-wrap').hidden=true;return}
  const status=run.status||'idle';
  const steps=Object.entries(stepNames).map(([id,name])=>{
   const step=run.steps?.find(item=>item.id===id)||{};
@@ -114,7 +133,7 @@ async function load({preserveEdits=false}={}){
    api('/history'),view==='stats'?null:api('/papers?'+(view==='saved'?'saved=true':'day='+day)),
    view==='ideas'?api('/ideas?day='+day):null,
    status.workflow?.day===day?status.workflow:api('/workflow?day='+day),
-   view==='stats'?api('/stats?days='+activity.days).then(report=>({report}),err=>({error:err.message})):null
+   view==='stats'?api(statsPath(status.today)).then(report=>({report}),err=>({error:err.message})):null
   ]);
   if(revision!==viewRevision)return;
   state.status=status;state.day=day;state.history=history;state.papers=papers?.papers||[];state.dayWorkflow=dayWorkflow;
@@ -263,7 +282,15 @@ document.addEventListener('change',async e=>{
  try{
  if(t.id==='day-input'&&t.value){state.day=t.value;state.exportResult=null;await load()}
  if(t.id==='sort'){state.sort=t.value;renderCards()}
- if(t.id==='stats-range'){activity.days=Number(t.value);await load();$('#stats-range')?.focus({preventScroll:true})}
+ if(['stats-mode','stats-range','stats-year','stats-month'].includes(t.id)){
+  if(!t.reportValidity())return;
+  if(t.id==='stats-mode')activity.mode=t.value;
+  if(t.id==='stats-range')activity.days=Number(t.value);
+  if(t.id==='stats-year')activity.year=Number(t.value);
+  if(t.id==='stats-month')activity.month=t.value;
+  await load();
+  if(document.activeElement===document.body)document.getElementById(t.id)?.focus({preventScroll:true});
+ }
  if(t.id==='hide-read'){state.hideRead=t.checked;renderCards()}
  if(['library-file','scholar-file'].includes(t.id)&&t.files[0]){const kind=t.id.split('-')[0];const body=new FormData();body.append('file',t.files[0]);const result=await api('/'+kind+'/import'+(kind==='scholar'?'?day='+state.day:''),{method:'POST',body});toast(`已导入 ${result.count} 篇文献`);t.value='';await load()}
  }catch(err){toast(err.message);t.value=''}
@@ -308,9 +335,9 @@ setInterval(pollStatus,2500);
 function exportNotice(){
  const kind=state.view==='ideas'?'ideas':'papers';
  const explicit=state.exportResult;
- const result=explicit?.day===state.day&&explicit.kind===kind?explicit:state.view==='ideas'&&state.ideaRecord?.export?{...state.ideaRecord.export,day:state.day,kind:'ideas'}:null;
+ const result=explicit?.day===state.day&&explicit.kind===kind?explicit:null;
  if(!result)return '';
- return `<div class="export-notice" role="status"><strong>已保存 ${result.count} ${result.kind==='ideas'?'个 Idea':'篇论文'} · ${esc(result.filename)}</strong><code>${esc(result.path)}</code><a href="${esc(result.download_url)}" download>下载副本</a></div>`;
+ return `<div class="export-notice" role="status"><strong>已保存 ${result.count} ${result.kind==='ideas'?'个 Idea':'篇论文'} · ${esc(result.filename)}</strong>${kind==='papers'?`<code>${esc(result.path)}</code>`:''}<a href="${esc(result.download_url)}" download>下载副本</a></div>`;
 }
 async function exportMarkdown(button){
  const kind=state.view==='ideas'?'ideas':'papers';
@@ -343,7 +370,7 @@ function renderIdeas(){
  const action=job.error&&job.day===state.day?'继续提炼':record?'重新提炼':'提炼当日 Idea';
  $('#main').innerHTML=heading('从论文到研究想法','从当天推荐中寻找方法联系，形成有来源、有验证路径的研究假设。')+exportNotice()+jobBanner()+ideaProgress()+
  `<section class="panel idea-intro"><div><h2>${record?'当天的研究线索':'让今天的阅读形成下一步问题'}</h2><p>${record?esc(record.overview):'模型会先阅读当天推荐论文的摘要，再生成想法并单独审阅，检查证据、简单基线和证伪条件。'}</p><div class="topic-tags"><span>论文来源</span><span>研究假设</span><span>最小实验</span><span>独立审阅</span></div></div><button class="button primary" id="generate-ideas" data-generate-ideas data-label="${action}" ${busy?'disabled':''}>${busy?'正在提炼…':action}</button></section>`+
- (record?`<p class="idea-meta">${esc(record.day)} · ${record.papers?.length||0} 篇来源 · ${esc(record.model)} · ${esc(new Date(record.generated_at).toLocaleString('zh-CN'))}</p>${(record.ideas||[]).map((idea,i)=>renderIdeaCard(idea,record,i)).join('')}${record.review_summary?.length?`<section class="panel"><h2>整体审阅</h2><ul class="idea-summary">${record.review_summary.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></section>`:''}<p class="status-note">这些是基于当前论文摘要形成的研究提案；实验尚未运行，创新性仍需外部文献查新。已生成结果保存在本机，Markdown 文件名为 ${esc(state.day)}_ideas.md。</p>`:
+ (record?`<p class="idea-meta">${esc(record.day)} · ${record.papers?.length||0} 篇来源 · ${record.review_summary?.length?'已审阅':'已保存'}${record.export?.download_url?` · <a href="/api/export/markdown?day=${encodeURIComponent(state.day)}&amp;kind=ideas" download>下载 Idea Markdown</a>`:''}</p>${(record.ideas||[]).map((idea,i)=>renderIdeaCard(idea,record,i)).join('')}${record.review_summary?.length?`<section class="panel"><h2>整体审阅</h2><ul class="idea-summary">${record.review_summary.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></section>`:''}<p class="status-note">这些是基于当前论文摘要形成的研究提案；实验尚未运行，创新性仍需外部文献查新。已生成结果保存在本机，Markdown 文件名为 ${esc(state.day)}_ideas.md。</p>`:
  `<div class="empty"><h3>${busy?'正在从论文中寻找研究机会':'这一天还没有生成 Idea'}</h3><p>${busy?'任务已在后台运行，完成后页面会自动更新。':'点击「提炼当日 Idea」开始。'}生成成功后自动保存到<br><code>data/exports/${esc(state.day)}_ideas.md</code></p></div>`);
 }
 async function generateIdeas(button){
@@ -377,18 +404,24 @@ function activityDayDetails(day){
 }
 function activityCalendar(report){
  const days=report.days,key=activity.metric;
+ const monthly=report.range.mode==='month';
  const first=new Date(days[0].date+'T00:00:00Z');
  const offset=(first.getUTCDay()+6)%7;
  const weeks=Math.ceil((days.length+offset)/7);
  // Use ranks of distinct positive values so a single expensive run cannot hide quieter days.
  const positive=[...new Set(days.map(d=>d[key]).filter(v=>v>0))].sort((a,b)=>a-b);
  const levels=new Map(positive.map((v,i)=>[v,Math.ceil(4*(i+1)/positive.length)]));
- const weekdays=['一','二','三','四','五','六','日'].map((label,i)=>`<span class="calendar-weekday" style="grid-row:${i+2};grid-column:1">${i%2===0?label:''}</span>`).join('');
+ const weekdays=['一','二','三','四','五','六','日'].map((label,i)=>{
+  const place=monthly?`grid-row:1;grid-column:${i+1}`:`grid-row:${i+2};grid-column:1`;
+  return `<span class="calendar-weekday" style="${place}">${monthly||i%2===0?label:''}</span>`;
+ }).join('');
  let lastMonthColumn=-3;
  const months=[],cells=[];
  for(const [i,day] of days.entries()){
-  const pos=offset+i,column=Math.floor(pos/7)+2;
-  if((i===0||day.date.endsWith('-01'))&&column-lastMonthColumn>=3&&column<=weeks){
+  const pos=offset+i,week=Math.floor(pos/7),weekday=pos%7;
+  const column=monthly?weekday+1:week+2;
+  const row=monthly?week+2:weekday+2;
+  if(!monthly&&(i===0||day.date.endsWith('-01'))&&column-lastMonthColumn>=3&&(i===0||column<=weeks)){
    months.push(`<span class="calendar-month" style="grid-column:${column};grid-row:1">${Number(day.date.slice(5,7))}月</span>`);
    lastMonthColumn=column;
   }
@@ -396,14 +429,29 @@ function activityCalendar(report){
   const level=unknown?'unknown':(levels.get(day[key])||0);
   const selected=activity.selected===day.date;
   const label=`${day.date} · ${activityMetrics[key].label} · ${activityValue(day,key)}`;
-  cells.push(`<button type="button" class="calendar-cell" data-stats-date="${esc(day.date)}" data-level="${level}" style="grid-column:${column};grid-row:${pos%7+2}" aria-pressed="${selected}" tabindex="${selected?'0':'-1'}" title="${esc(label)}" aria-label="${esc(label)}"></button>`);
+  cells.push(`<button type="button" class="calendar-cell" data-stats-date="${esc(day.date)}" data-level="${level}" style="grid-column:${column};grid-row:${row}" aria-pressed="${selected}" tabindex="${selected?'0':'-1'}" title="${esc(label)}" aria-label="${esc(label)}">${monthly?Number(day.date.slice(8)):''}</button>`);
  }
- return `<div class="calendar-scroll" id="calendar-scroll" data-range="${esc(report.range.start)}"><div class="calendar-grid" role="group" aria-label="${activityMetrics[key].label}日历，方向键移动，回车查看当日明细" style="--weeks:${weeks}">${weekdays}${months.join('')}${cells.join('')}</div></div>`;
+ return `<div class="calendar-scroll" id="calendar-scroll" data-range="${esc(report.range.start)}"><div class="calendar-grid${monthly?' month-calendar':''}" role="group" aria-label="${activityMetrics[key].label}日历，方向键移动，回车查看当日明细" style="--weeks:${weeks}">${weekdays}${months.join('')}${cells.join('')}</div></div>`;
+}
+function statsRangeControls(today){
+ const modes={year:'按年',month:'按月',rolling:'最近天数'};
+ const modeSelect=`<label class="stats-range">统计时段 <select class="select" id="stats-mode">${Object.entries(modes).map(([key,label])=>`<option value="${key}" ${key===activity.mode?'selected':''}>${label}</option>`).join('')}</select></label>`;
+ let period;
+ if(activity.mode==='year'){
+  const year=Number(today.slice(0,4));
+  period=`<label class="stats-range">年份 <input class="stats-period" type="number" id="stats-year" min="1" max="${year}" required value="${activity.year||year}"></label>`;
+ }else if(activity.mode==='month'){
+  const current=today.slice(0,7);
+  period=`<label class="stats-range">月份 <input class="stats-period" type="month" id="stats-month" min="0001-01" max="${esc(current)}" required value="${esc(activity.month||current)}"></label>`;
+ }else{
+  period=`<label class="stats-range">范围 <select class="select" id="stats-range">${[90,180,365].map(d=>`<option value="${d}" ${d===activity.days?'selected':''}>最近 ${d} 天</option>`).join('')}</select></label>`;
+ }
+ return `<div class="stats-range-controls">${modeSelect}${period}</div>`;
 }
 function statsSummary(rows){return `<dl class="stats-summary">${rows.map(([label,value,unit])=>`<div><dt>${label}</dt><dd>${number(value)}<small>${unit}</small></dd></div>`).join('')}</dl>`}
 function renderStats(){
  const report=activity.report;
- const rangeSelect=`<label class="stats-range">统计时段 <select class="select" id="stats-range">${[90,180,365].map(d=>`<option value="${d}" ${d===activity.days?'selected':''}>最近 ${d} 天</option>`).join('')}</select></label>`;
+ const rangeSelect=statsRangeControls(state.status.today);
  const title=`<div class="page-heading stats-heading"><div><h1>研究统计</h1><p>回顾每天的论文发现、阅读记录与模型用量。</p></div>${rangeSelect}</div>`;
  if(activity.error||!report?.days?.length){
   $('#main').innerHTML=title+`<div class="empty"><h3>暂时无法读取统计</h3><p>${esc(activity.error||'所选时段缺少日历数据。')}</p><button class="button" id="retry-stats">重新加载</button></div>`;
@@ -429,7 +477,7 @@ function renderStats(){
   <div class="activity-choices" role="group" aria-label="日历指标">${controls}</div><p class="stats-caption">${metric.basis}</p>
   ${activityCalendar(report)}<div class="calendar-footer"><span id="calendar-preview">${esc(selected.date)} · ${metric.label} · ${activityValue(selected,activity.metric)}</span><div class="calendar-legend" aria-label="颜色由浅到深表示当天数值由低到高">少 ${legend} 多 ${unknownLegend}</div></div>
   <section id="activity-day" class="day-detail" aria-label="所选日期明细">${activityDayDetails(selected)}</section></section>
-  <div class="stats-panels"><section class="panel"><h2>时段概览</h2>${statsSummary([['活跃天数',period.active_days,'天'],['当前连续活跃',period.current_streak,'天'],['运行流程',period.runs,'次'],['已记录用量',period.tokens,'tokens']])}<p class="stats-caption">${number(period.requests)} 次模型请求 · 输入 ${number(period.input_tokens)} / 输出 ${number(period.output_tokens)} tokens${missing.length?' · '+missing.join(' · '):''}</p></section>
+  <div class="stats-panels"><section class="panel"><h2>时段概览</h2>${statsSummary([['活跃天数',period.active_days,'天'],[range.end===state.status.today?'当前连续活跃':'期末连续活跃',period.current_streak,'天'],['运行流程',period.runs,'次'],['已记录用量',period.tokens,'tokens']])}<p class="stats-caption">${number(period.requests)} 次模型请求 · 输入 ${number(period.input_tokens)} / 输出 ${number(period.output_tokens)} tokens${missing.length?' · '+missing.join(' · '):''}</p></section>
   <section class="panel"><h2>全部归档</h2>${statsSummary([['累计抓取（去重）',totals.papers,'篇'],['当前已读',totals.read,'篇'],['稍后阅读',totals.saved,'篇'],['研究 Idea',totals.ideas,'个']])}<p class="stats-caption">Zotero 文献库现有 ${number(totals.library)} 篇文献。</p></section></div>
   <section class="panel"><h2>论文领域分布</h2><p class="stats-caption">按全部去重归档论文计算，一篇论文可计入多个领域。</p>${bars?`<ul class="domain-bars">${bars}</ul>`:'<p>暂无领域记录。</p>'}</section>
   ${notes.length?`<details id="stats-notes" class="stats-notes" ${notesOpen?'open':''}><summary>统计口径与历史记录</summary><ul>${notes.map(note=>`<li>${esc(note)}</li>`).join('')}</ul></details>`:''}`;
@@ -461,7 +509,9 @@ document.addEventListener('keydown',e=>{
  if(!button||e.altKey||e.ctrlKey||e.metaKey)return;
  const days=activity.report.days,last=days.length-1;
  const i=days.findIndex(d=>d.date===button.dataset.statsDate);
- const next={ArrowLeft:i-7,ArrowRight:i+7,ArrowUp:i-1,ArrowDown:i+1,Home:0,End:last}[e.key];
+ const monthly=activity.report.range.mode==='month';
+ const across=monthly?1:7,down=monthly?7:1;
+ const next={ArrowLeft:i-across,ArrowRight:i+across,ArrowUp:i-down,ArrowDown:i+down,Home:0,End:last}[e.key];
  if(next===undefined)return;
  e.preventDefault();
  const date=days[Math.max(0,Math.min(next,last))].date;

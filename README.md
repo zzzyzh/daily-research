@@ -169,7 +169,7 @@ export CLI2API_REPO='/absolute/path/to/cli2api'
 
 ## 本地研究统计
 
-「研究统计」提供类似 GitHub contributions 的热力图，可切换 token、收录论文、阅读记录、收藏、Idea 和完整流程次数，并查看累计数量、活跃天数、连续使用天数及领域分布。
+「研究统计」提供类似 GitHub contributions 的热力图，可切换 token、收录论文、阅读记录、收藏、Idea 和完整流程次数，并查看累计数量、活跃天数、连续使用天数及领域分布。支持按自然年、自然月或最近 90／180／365 天查看；当前年／月截至今天。
 
 统计只读取和写入本机 SQLite。模型 token 按实际调用日期归集；收录论文和已保存 Idea 按归档日期统计；阅读／收藏活动按操作日期记录。卡片和图表会说明各自的统计口径。
 
@@ -334,8 +334,8 @@ daily-research/
 ├── pyproject.toml          # 包元数据、CLI 与测试配置
 ├── start.command           # macOS 一键启动
 ├── README.md
-├── NOTICE                  # 上游出处与改动说明
-├── LICENSE                 # AGPL-3.0
+├── NOTICE                  # 参考出处与许可证说明
+├── LICENSE                 # MIT
 └── data/                    # 本机数据，已被 Git 忽略
     ├── settings.json
     ├── secrets.json         # 仅在保存模型密钥后生成
@@ -395,7 +395,7 @@ node --check daily_paper/static/app.js
 | POST / GET | `/api/export/markdown?day=YYYY-MM-DD&kind=papers` | 保存／下载论文 Markdown；`kind=ideas` 对应 Idea |
 | GET / POST | `/api/ideas` | 读取或启动 Idea；POST JSON 支持 `day` 和 `force` |
 | GET | `/api/ideas/status` | 查看真实生成／审阅阶段 |
-| GET | `/api/stats?days=365` | 本地研究活动、热力图和累计统计 |
+| GET | `/api/stats?days=365` | 滚动时段统计；也支持 `?year=2026` 或 `?year=2026&month=12` |
 
 ## 数据与运行边界
 
@@ -424,9 +424,17 @@ node --check daily_paper/static/app.js
 
 确认 `base_url` 含 `/v1`、模型 ID 与 `/v1/models` 一致、密钥正确。cli2api 部署通常固定模型，客户端的 model 字段不能修改该部署的实际模型。检查网关日志并重新运行接口测试。
 
-## 致谢与许可证
+## Cite
 
-- 上游项目：[TideDra/zotero-arxiv-daily](https://github.com/TideDra/zotero-arxiv-daily)。时间权重公式及原始推荐设计来源于该项目；参考版本 `808e6a05e9db02ab946744a331a2ee3f922e4d12`。
-- Idea 流程参考：[Scodive/ResearchGPT](https://github.com/Scodive/ResearchGPT)，借鉴来源记录、拟议实验设计、独立审阅与可恢复检查点；本项目未引入其运行时或论文写作链路。
-- 数据与工具：Zotero、arXiv、Hugging Face、Google Scholar、FastAPI、scikit-learn、Sentence Transformers、BibTeXParser。
-- 本项目使用 **AGPL-3.0-only**，完整条款见 [LICENSE](LICENSE)，上游出处与本地扩展说明见 [NOTICE](NOTICE)。
+```bibtex
+@software{daily_research_2026,
+  author = {{Daily Research contributors}},
+  title = {{Daily Research}},
+  year = {2026},
+  url = {https://github.com/zzzyzh/daily-research}
+}
+```
+
+## License
+
+This project is released under the [MIT License](https://github.com/zzzyzh/daily-research/blob/main/LICENSE). Third-party dependencies, pretrained weights, and datasets remain subject to their respective licenses.

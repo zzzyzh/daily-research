@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,8 +17,8 @@ def today(monkeypatch):
 def test_empty_calendar_and_api_bounds(today):
     client = TestClient(app)
     result = client.get('/api/stats').json()
-    assert result['range'] == {'days': 365, 'start': '2025-12-05', 'end': today.isoformat(),
-                               'timezone': 'Asia/Shanghai'}
+    assert result['range'] == {'mode': 'rolling', 'year': None, 'month': None, 'days': 365,
+                               'start': '2025-12-05', 'end': today.isoformat(), 'timezone': 'Asia/Shanghai'}
     assert len(result['days']) == 365
     for offset, row in enumerate(result['days']):
         assert row['date'] == (today - timedelta(days=364 - offset)).isoformat()
@@ -118,3 +118,46 @@ def test_streak_can_start_before_displayed_range(today):
     summary = stats.statistics(30)
     assert summary['period']['active_days'] == 30
     assert summary['period']['current_streak'] == 31
+
+
+def test_calendar_year_and_month_include_leap_day_and_clip_aggregates(today):
+    client = TestClient(app)
+    for day in ('2023-12-31', '2024-02-29', '2024-03-01', '2025-01-01'):
+        store.ingest(day, [{'title': 'Reading on ' + day}])
+    annual = client.get('/api/stats', params={'year': 2024}).json()
+    assert annual['range'] == {'mode': 'year', 'year': 2024, 'month': None, 'days': 366,
+                               'start': '2024-01-01', 'end': '2024-12-31', 'timezone': 'Asia/Shanghai'}
+    assert annual['period']['papers'] == 2
+    monthly = client.get('/api/stats', params={'year': 2024, 'month': 2}).json()
+    assert monthly['range'] == {'mode': 'month', 'year': 2024, 'month': 2, 'days': 29,
+                                'start': '2024-02-01', 'end': '2024-02-29', 'timezone': 'Asia/Shanghai'}
+    assert len(monthly['days']) == 29
+    assert monthly['days'][-1]['papers'] == monthly['period']['papers'] == 1
+    assert annual['totals']['papers'] == monthly['totals']['papers'] == 4
+
+
+def test_current_calendar_periods_use_configured_timezone_at_new_year(monkeypatch):
+    class NewYearClock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return cls(2025, 12, 31, 16, 0, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(config, 'datetime', NewYearClock)
+    client = TestClient(app)
+    for params in ({'year': 2026}, {'year': 2026, 'month': 1}):
+        period = client.get('/api/stats', params=params).json()['range']
+        assert period['start'] == period['end'] == '2026-01-01'
+        assert period['days'] == 1
+    assert client.get('/api/stats', params={'year': 2026, 'month': 2}).status_code == 422
+    config.save_settings(config.Settings(auto_sync=False, timezone='America/Los_Angeles'))
+    assert client.get('/api/stats', params={'year': 2026}).status_code == 422
+    december = client.get('/api/stats', params={'year': 2025, 'month': 12}).json()['range']
+    assert (december['end'], december['days']) == ('2025-12-31', 31)
+
+
+@pytest.mark.parametrize('params', [
+    {'month': 2}, {'year': 2025, 'days': 365}, {'year': 2027},
+    {'year': 2025, 'month': 0}, {'year': 2025, 'month': 13}, {'year': 0},
+])
+def test_calendar_rejects_invalid_parameters(today, params):
+    assert TestClient(app).get('/api/stats', params=params).status_code == 422

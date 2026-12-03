@@ -1,5 +1,6 @@
 """Statistics from the local archive, workflow measurements and paper-state changes."""
 import json
+from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -100,11 +101,34 @@ def _domains(db):
     return [dict(row) for row in rows]
 
 
-def statistics(days):
+class InvalidPeriod(ValueError):
+    pass
+
+
+def _date_range(today, days, year, month):
+    if year is None:
+        if month is not None:
+            raise InvalidPeriod('选择月份时请同时指定年份。')
+        length = 365 if days is None else days
+        return 'rolling', today - timedelta(days=length - 1), today
+    if days is not None:
+        raise InvalidPeriod('滚动天数与自然年月只能选择一种。')
+    if month is None:
+        mode, start, end = 'year', date(year, 1, 1), date(year, 12, 31)
+    else:
+        mode = 'month'
+        start, end = date(year, month, 1), date(year, month, monthrange(year, month)[1])
+    if start > today:
+        raise InvalidPeriod('请选择当前或过去的年月。')
+    return mode, start, min(end, today)
+
+
+def statistics(days=None, *, year=None, month=None):
     settings = config.settings()
     zone = ZoneInfo(settings.timezone)
-    end = date.fromisoformat(config.today(settings))
-    start = end - timedelta(days=days - 1)
+    today = date.fromisoformat(config.today(settings))
+    mode, start, end = _date_range(today, days, year, month)
+    days = (end - start).days + 1
     calendar = {}
     for offset in range(days):
         day = start + timedelta(days=offset)
@@ -147,13 +171,14 @@ def statistics(days):
         day -= timedelta(days=1)
     period['current_streak'] = streak
     return {
-        'range': {'days': days, 'start': start.isoformat(), 'end': end.isoformat(), 'timezone': settings.timezone},
+        'range': {'mode': mode, 'year': year, 'month': month, 'days': days,
+                  'start': start.isoformat(), 'end': end.isoformat(), 'timezone': settings.timezone},
         'days': list(calendar.values()), 'totals': totals, 'period': period, 'domains': domains,
         'notes': [
             '论文与 Idea 按归档日期统计。同一篇论文可出现在多个日期，Idea 取每个日期当前保存的版本。',
             'Token 和模型请求按完整流程在所设时区的启动日期汇总。Token 合计含网关标记为估算的用量，缺少用量的调用保留为未知。',
             '阅读与收藏按实际标记日期计数，同一天重复标记同一篇只计一次。历史标记缺少日期时只计入当前总数。',
-            '活跃日包含启动完整流程、标为已读或收藏的日期。连续天数从今天或昨天向前计算。',
+            '活跃日包含启动完整流程、标为已读或收藏的日期。连续天数从所选时段的最后一天或其前一天向前计算。',
             '研究方向取每篇归档论文最近一次归档的标签。一篇论文可以计入多个方向。',
         ],
     }

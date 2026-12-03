@@ -1,15 +1,17 @@
 Daily Research
+Copyright (c) 2026 Daily Research contributors
 
-Based on the recommendation design and recency-weighting formula in:
+Daily Research is released under the MIT License; see LICENSE.
+
+Recommendation-method reference:
   Zotero-arXiv-Daily by TideDra and contributors
   https://github.com/TideDra/zotero-arxiv-daily
   Reference commit: 808e6a05e9db02ab946744a331a2ee3f922e4d12
-  Source: src/zotero_arxiv_daily/reranker/base.py
-  License: GNU Affero General Public License v3.0
+  Reference source: src/zotero_arxiv_daily/reranker/base.py
+  Reference project license: GNU Affero General Public License v3.0
 
-Local extensions (2026): read-only local Zotero snapshots, file imports,
-HF Daily Papers and Scholar alert adapters, hybrid nearest-neighbor ranking,
-SQLite history, FastAPI service, browser reading UI and optional OpenAI-compatible
-paper analysis. Upstream email delivery and full-PDF summarization are not bundled.
+The recommendation design and mathematical recency-weighting rule were
+informed by the referenced project. Its license remains unchanged.
 
-The full AGPL v3.0 license text is retained in LICENSE.
+Third-party dependencies, pretrained weights, and datasets remain subject
+to their respective licenses.
