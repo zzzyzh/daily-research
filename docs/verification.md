@@ -19,3 +19,12 @@
 Scholar 使用本地提醒／导出文件接入，没有读取个人邮箱。可选 Sentence Transformers 模式不属于本次默认部署；当前运行方式是 TF-IDF 领域加权加 OpenAI 兼容模型。
 
 Idea 是基于摘要形成的研究提案，实验未运行，创新性需外部查新。测试不调用付费模型；真实流程验证单独运行。
+
+## 2026-12-03：批量导入、精读与科研快捷指令
+
+- 自动回归：101 项 pytest 用例通过；JavaScript 语法检查与 git diff --check 通过。
+- 在 Chrome 真实选择当天的 Neso: Unlocking Robot-Use Capability in LLMs Efficiently via Reinforcement Learning（arXiv:2612.02557），批量标为精读后可从跨日期精读清单读取。
+- 通过网页保存到 Zotero 所选集合，页面收到 1 项成功，真实文献库中仅有 1 份；再次导入返回已存在，未新增副本。
+- 通过网页调用系统快捷指令，在「项目 / Paper」下创建仅含完整论文标题的子任务；原生提醒事项界面确认了父子关系。再次提交返回 existing，未重复创建。
+- 两条快捷指令已安装到 macOS 原生资料库的 Research 文件夹。实际停止空闲服务后运行 Daily Research - Open Page，服务冷启动成功、网页打开；运行记录数量与每日流程 ID 保持不变，没有额外检索或模型调用。
+- 模拟故障回归覆盖：跨库去重、Scholar 期刊链接误判、保存中途改变集合、目标确认失败、服务重启、未确认请求重试、切换研究文献源、数据库事务失败以及两种启动入口并发。

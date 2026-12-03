@@ -48,10 +48,10 @@ def read_local(path):
                 c = by_id[cid]
                 return ((full_name(c['parent'], seen) + '/') if c['parent'] in by_id else '') + c['name']
             for c in collections: c['path'] = full_name(c['id'])
-            items = {r['itemID']: {'key': r['key'], 'title': '', 'abstract': '', 'added': r['dateAdded'],
+            items = {r['itemID']: {'key': r['key'], 'library_id': r['libraryID'], 'title': '', 'abstract': '', 'added': r['dateAdded'],
                       'authors': [], 'tags': [], 'collections': [], 'url': '', 'doi': ''}
                      for r in db.execute("SELECT i.* FROM items i JOIN itemTypes t USING(itemTypeID) WHERE t.typeName NOT IN ('attachment','note','annotation') AND i.itemID NOT IN (SELECT itemID FROM deletedItems)")}
-            fields = {'title':'title','abstractNote':'abstract','url':'url','DOI':'doi','date':'published'}
+            fields = {'title':'title','abstractNote':'abstract','url':'url','DOI':'doi','date':'published','archiveID':'arxiv_id'}
             for r in db.execute('SELECT d.itemID, f.fieldName, v.value FROM itemData d JOIN fields f USING(fieldID) JOIN itemDataValues v USING(valueID)'):
                 if r['itemID'] in items and r['fieldName'] in fields:
                     items[r['itemID']][fields[r['fieldName']]] = plain(r['value'])

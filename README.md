@@ -19,6 +19,8 @@ Daily Research 将论文发现、个性化推荐与每日阅读记录放在同�
 ## 功能
 
 - **Zotero 个性化推荐**：只读读取本机数据库；支持全库或指定集合（含子集合）；支持 Zotero JSON、CSL JSON、Better BibTeX JSON、BibTeX 文件导入。
+- **精读与待读任务**：跨日期保存精读清单，一键将论文名称加入 macOS 提醒事项「项目 / Paper」子任务。
+- **批量导入 Zotero**：勾选论文后导入本机 Zotero 当前集合，按文献库检查重复，显示逐篇进度与结果；无需模型 API。
 - **每日多来源聚合**：arXiv 分类与日期窗口检索，HF Daily Papers 按日抓取，Scholar 提醒邮件／导出文件导入。
 - **逐篇领域标签**：每日推荐卡片标注大语言模型、多模态理解、具身 VLA／世界模型、图像生成、视频生成与鉴伪、视觉感知或医学影像；交叉研究最多显示两个标签。
 - **可解释的推荐**：展示最近邻参考文献、共同关键词、排序方式与相关分；识别已在 Zotero 中的论文。
@@ -253,6 +255,51 @@ data/exports/
 
 同一天再次导出会更新同名文件。网页显示完整保存路径，并提供「下载副本」。`data/` 已被 Git 忽略，个人导出记录不会随正常 Git 提交发布。导出文件不包含 API key、设置文件或运行日志。
 
+## 精读清单与 macOS 快捷指令
+
+论文卡片上的「标为精读」与批量操作会保存独立的精读标记，不改变已读或收藏状态。左侧「精读清单」汇集不同日期的精读论文。
+
+选择论文后点击「加入 Paper 待读」，会在 macOS 提醒事项的「项目」列表下、现有未完成的「Paper」父提醒中创建子任务。**子任务只包含完整论文名称**，不添加链接、备注、截止日期或优先级。Paper 下已有同名子任务时跳过；找不到唯一目标时报告错误，不创建替代列表。成功项自动标为精读，所选论文仍可继续导入 Zotero。
+
+首次使用需在本机安装以下两个系统快捷指令；后续以及新增的科研快捷指令统一放入「快捷指令」应用的 **Research** 文件夹：
+
+| 快捷指令 | 用途 |
+|---|---|
+| `Daily Research - Add Paper` | 接收论文标题，创建 Paper 待读子任务；由网页调用 |
+| `Daily Research - Open Page` | 启动或复用本地服务，并打开 `http://localhost:8787` |
+
+在项目根目录生成已签名的安装文件：
+
+```bash
+python3 scripts/build_paper_shortcut.py /tmp/Research-Add-Paper.shortcut
+python3 scripts/build_page_shortcut.py /tmp/Research-Open-Page.shortcut
+```
+
+打开生成的 `.shortcut` 文件，在系统「快捷指令」中添加，再将它们移入 `Research`。系统若提示访问提醒事项或允许运行脚本，按需授权。网页启动指令在生成时绑定当前项目路径；移动项目后重新生成并安装即可。签名由 macOS 自带的 `shortcuts sign` 完成，源码可用 `--unsigned` 输出检查；签名内容不包含 API 密钥或个人文献。
+
+仅打开网页也可运行：
+
+```bash
+python3 scripts/launch.py --page-only
+```
+
+页面模式跳过模型网关和每日流程。新启动的网页服务暂停自动调度，手动「一键运行今日流程」仍可用；复用已运行服务时保留其原有调度状态。完整流程仍使用 `./start.command`，自动调度设置在以普通模式重新启动服务后生效。
+
+提醒事项的进度与未确认记录保存在项目本地 SQLite。操作超时后先核对 Paper 下的条目，再显式重试。提醒事项本身按你的 macOS 账户配置同步；不支持 macOS 的环境仍可使用精读标记和 Zotero 导入。
+
+## 批量导入 Zotero
+
+1. 打开 Zotero 桌面端，在左侧选择要接收论文的文献库或集合。
+2. 在每日推荐、全部论文、来源列表或稍后阅读中勾选论文，也可以选择“全选当前显示”。筛选、排序或切换页面后，已选论文仍会保留；每批最多 500 篇。
+3. 点击“导入 Zotero”，核对所选论文和目标位置。若在 Zotero 更换了集合，点击“重新检测”更新目标。
+4. 确认导入后，页面显示逐篇结果。关闭弹窗不会取消任务，重新打开或刷新页面后仍可查看进度。
+
+导入保存标题、作者、摘要、日期、DOI、arXiv 标识、链接和标签；PDF 链接保存在条目附加信息中，不自动下载附件。已在目标文献库中的论文按 arXiv ID、DOI 或规范化标题跳过，不会移动已有条目到另一个集合。成功项和已存在项从勾选中移除，失败项可以重试。若请求超时导致保存结果未确认，先在 Zotero 核对，再勾选允许重试，避免重复创建。
+
+此功能调用本机 `127.0.0.1:23119` 的 [Zotero Connector 接口](https://www.zotero.org/support/dev/client_coding/connector_http_server)，不需要 Zotero 云端密钥、Codex 或模型 token。设置中的 `zotero.sqlite` 必须对应当前打开的 Zotero 数据目录，供只读快照去重使用。所有保存操作由 Zotero 自己完成，应用不会直接修改其数据库。任务进度和未确认记录存放在本项目的本地 SQLite 中。
+
+脚本或 Codex 也可以调用相同接口：先通过 `GET /api/zotero/status` 读取并核对目标，使用 `POST /api/zotero/import` 提交 `paper_ids` 与 `target_id`，然后轮询 `GET /api/zotero/import`。`paper_ids` 仅接受本项目已有论文的 ID。
+
 ## Scholar 提醒导入
 
 两种使用方式：
@@ -390,6 +437,12 @@ node --check daily_paper/static/app.js
 | PATCH | `/api/paper-state?id=...` | 修改 `saved` / `read` |
 | PUT | `/api/settings` | 保存配置 |
 | PUT | `/api/llm/key` | 保存本机模型密钥 |
+| GET | `/api/papers?deep_read=true` | 跨日期精读清单 |
+| PATCH | `/api/paper-state/batch` | 批量保存精读标记 |
+| GET | `/api/reminders/status` | 检测 macOS 快捷指令安装情况 |
+| POST / GET | `/api/reminders/import` | 添加题名待读子任务／读取逐篇结果 |
+| GET | `/api/zotero/status` | 检测本机 Zotero 和当前目标集合 |
+| POST / GET | `/api/zotero/import` | 启动批量导入／查看持久化逐篇进度 |
 | POST | `/api/llm/test` | 测试标准 Chat Completions 调用 |
 | GET | `/api/export?day=YYYY-MM-DD` | 导出当日 JSON |
 | POST / GET | `/api/export/markdown?day=YYYY-MM-DD&kind=papers` | 保存／下载论文 Markdown；`kind=ideas` 对应 Idea |

@@ -127,3 +127,51 @@
 .month-calendar .calendar-cell{font-size:13px;font-variant-numeric:tabular-nums;color:#182339}
 .month-calendar .calendar-cell[data-level="4"]{color:white}
 @media(max-width:850px){.stats-heading{flex-wrap:wrap}}
+
+/* Paper selection and Zotero import */
+.zotero-toolbar,.zotero-selection,.zotero-tools,.zotero-target,.zotero-heading,.zotero-actions{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.zotero-toolbar{justify-content:space-between;padding:10px 13px;margin:0 0 15px;background:#f0f3f9;border:1px solid #e0e6f1;border-radius:9px;font-size:13px}
+.zotero-toolbar label,.paper-pick,#zotero-review{display:inline-flex;align-items:center;gap:7px;cursor:pointer}
+.zotero-toolbar input,.paper-pick input,#zotero-review input{accent-color:var(--blue);width:16px;height:16px;flex-shrink:0;margin:0;cursor:pointer}
+.paper-pick{min-width:26px;min-height:26px;justify-content:center;margin-left:-5px}
+.paper-card:has([data-zotero-paper]:checked){border-color:#91a8ee;box-shadow:inset 3px 0 #7894ed}
+#zotero-selection-count{color:var(--muted);font-size:12px}
+.zotero-tools{gap:4px 6px}
+.zotero-tools .button:disabled{cursor:default}
+#zotero-open{color:#2d50c6;border-color:#cbd6fb}
+#zotero-dialog{width:min(620px,94vw);padding:26px}
+.zotero-toolbar [hidden],#zotero-dialog [hidden]{display:none}
+.zotero-heading{justify-content:space-between;margin-bottom:18px}
+.zotero-heading h2{margin:0;font-size:21px}.zotero-heading .dialog-close{float:none}
+#zotero-dialog h3{margin:0 0 7px;font-size:14px}
+.zotero-target{justify-content:space-between;align-items:flex-start;background:#f3f6fd;border:1px solid #dfe6f6;border-radius:9px;padding:14px}
+.zotero-target>div{flex:1 1 200px;min-width:0}.zotero-target strong{display:block;color:#38518a;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+#zotero-dialog p,.zotero-list,#zotero-review,#zotero-read-error{font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.zotero-note{color:var(--muted);margin:10px 0 18px}
+.zotero-list{padding:0 12px 0 34px;margin:0;max-height:32vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.zotero-list:empty{display:none}
+.zotero-list li{padding:8px 0;border-bottom:1px solid var(--line)}.zotero-list li:last-child{border:0}
+#zotero-results{list-style:none;padding:0 12px;max-height:41vh}
+#zotero-results li{display:flex;align-items:flex-start;gap:10px}#zotero-results li>div{min-width:0}#zotero-results small{display:block;color:var(--muted);font-size:12px}
+.zotero-row-state{flex-shrink:0;min-width:4em;padding:1px 5px;color:var(--muted);background:#f0f3f8;border-radius:4px;text-align:center;font-size:12px}
+.zotero-row-state[data-status=imported]{background:#e9f7f1;color:#2c705b}
+.zotero-row-state[data-status=failed],.zotero-row-state[data-status=uncertain],#zotero-review,.zotero-error{color:#8a561e;background:#fff5e6}
+#zotero-review,.zotero-error{padding:9px 12px;border-radius:7px}#zotero-read-error{margin-top:12px}
+#zotero-progress{font-weight:600}#zotero-progress-bar{width:100%;height:7px;accent-color:var(--blue)}
+.zotero-actions{justify-content:flex-end;margin-top:18px}.zotero-actions:has(>button[hidden]+button[hidden]){display:none}
+@media(max-width:700px){
+ .zotero-toolbar{align-items:flex-start;gap:4px;padding:8px 10px}
+ .zotero-selection,.zotero-tools{width:100%}.zotero-tools{justify-content:flex-end}
+ .zotero-toolbar label,.paper-pick{min-height:34px}
+ .paper-pick{min-width:30px}
+ #zotero-dialog{padding:19px;max-height:90dvh}
+}
+.paper-import-notes{display:flex;align-items:center;gap:3px 12px;flex-wrap:wrap;width:100%;font-size:12px;color:var(--muted)}
+.paper-import-notes span{margin-right:auto}
+.paper-import-notes .icon-button{color:#4c648d}
+#reminders-open{color:#305c4e;border-color:#c2d8cf}
+@media(max-width:700px){
+ .zotero-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:3px 0}
+ .zotero-tools .button{min-height:36px}
+ .paper-import-notes .icon-button{min-height:32px}
+}

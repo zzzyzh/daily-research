@@ -72,7 +72,7 @@ def ensure_gateway(config):
         say('模型网关已就绪。')
 
 
-def ensure_server():
+def ensure_server(*, page_only=False):
     current = get_status()
     if current is not None:
         say('阅读网站已在运行，复用现有服务。')
@@ -80,6 +80,8 @@ def ensure_server():
     say('正在启动阅读网站…')
     environment = dict(os.environ)
     environment['PYTHONPYCACHEPREFIX'] = str(DATA / 'pycache')
+    if page_only:
+        environment['DAILY_RESEARCH_DISABLE_SCHEDULER'] = '1'
     with (DATA / 'server.log').open('ab') as log:
         process = subprocess.Popen([str(PYTHON), '-m', 'daily_paper', 'serve'], cwd=ROOT,
                                    env=environment, stdin=subprocess.DEVNULL,
@@ -116,20 +118,20 @@ def workflow_today(status):
 def main(argv=None):
     parser = argparse.ArgumentParser(description='一键完成当天论文检索、Idea 提取和 Markdown 导出')
     parser.add_argument('--no-open', action='store_true', help='启动后不自动打开浏览器')
+    parser.add_argument('--page-only', action='store_true', help='只打开本机阅读网站')
     args = parser.parse_args(argv)
     DATA.mkdir(parents=True, exist_ok=True)
     with (DATA / 'launcher.lock').open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            say('另一个启动脚本正在准备服务，完成后访问 ' + URL)
-            return 0
+        fcntl.flock(lock, fcntl.LOCK_EX)
         ensure_environment()
-        path = DATA / 'settings.json'
-        config = json.loads(path.read_text()) if path.exists() else {}
-        ensure_gateway(config)
-        status = ensure_server()
-        workflow_today(status)
+        if args.page_only:
+            ensure_server(page_only=True)
+        else:
+            path = DATA / 'settings.json'
+            config = json.loads(path.read_text()) if path.exists() else {}
+            ensure_gateway(config)
+            status = ensure_server()
+            workflow_today(status)
         say('\n阅读网站：' + URL)
         say('可以收藏这个地址。服务已在后台运行，可以关闭此终端窗口。')
         if not args.no_open:

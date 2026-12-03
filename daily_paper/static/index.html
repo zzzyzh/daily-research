@@ -15,6 +15,7 @@
 <button data-view="all" class="nav"><span>▦</span>全部论文<span id="nav-count" class="nav-count">0</span></button>
 <button data-view="saved" class="nav"><span>☆</span>稍后阅读</button>
 <button data-view="ideas" class="nav"><span>✧</span>研究 Idea</button>
+<button data-view="deep" class="nav"><span aria-hidden="true">▣</span>精读清单</button>
 <button data-view="history" class="nav"><span>◷</span>每日归档</button>
 <button data-view="stats" class="nav"><span aria-hidden="true">▥</span>研究统计</button>
 <div class="workspace-label">发现来源</div>
@@ -35,5 +36,24 @@
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="paper-dialog"><div id="paper-detail"></div></dialog>
+<dialog id="zotero-dialog" aria-labelledby="zotero-title">
+<div class="zotero-heading"><h2 id="zotero-title" tabindex="-1" autofocus>导入 Zotero</h2><form method="dialog"><button class="dialog-close" aria-label="关闭任务窗口">×</button></form></div>
+<div id="zotero-prepare">
+ <div class="zotero-target"><div><h3>保存位置</h3><strong id="zotero-target" role="status"></strong></div><button type="button" class="button small" id="zotero-detect">重新检测</button></div>
+ <p id="zotero-target-note" class="zotero-note">要更换位置，请在 Zotero 中选中目标集合，再点「重新检测」。</p>
+ <h3 id="zotero-selected-heading">待导入论文</h3><ol id="zotero-titles" class="zotero-list" aria-labelledby="zotero-selected-heading"></ol>
+ <p id="zotero-meta-note" class="zotero-note">保存标题、作者、摘要、DOI、链接和标签。PDF 需另行下载。</p>
+ <label id="zotero-review" hidden><input type="checkbox" id="zotero-reviewed"><span id="zotero-review-label">我已在 Zotero 核对，允许重试未确认项</span></label>
+ <p id="zotero-submit-error" class="zotero-error" role="alert" hidden></p>
+</div>
+<div id="zotero-record" hidden>
+ <p id="zotero-job-target" class="zotero-note"></p>
+ <p id="zotero-progress" role="status"></p><progress id="zotero-progress-bar" aria-label="论文导入进度" hidden></progress>
+ <p id="zotero-counts" class="zotero-note"></p><p id="zotero-job-message"></p>
+ <ul id="zotero-results" class="zotero-list" aria-label="逐篇导入结果"></ul>
+</div>
+<div id="zotero-read-error" class="zotero-error" hidden><span role="alert"></span> <button class="button small" id="zotero-reload">重新读取任务</button></div>
+<div class="zotero-actions"><button class="button" id="zotero-retry" hidden>选择未完成论文</button><button class="button primary" id="zotero-confirm" disabled>确认导入</button></div>
+</dialog>
 <input type="file" id="library-file" accept=".json,.bib" hidden><input type="file" id="scholar-file" accept=".eml,.html,.htm,.bib,.json" hidden>
 </body></html>

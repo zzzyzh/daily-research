@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl=v=>{try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)?esc(u.href):'#'}catch{return '#'}};
 const sourceNames={arxiv:'arXiv',hf:'Hugging Face',scholar:'Google Scholar'};
-const names={today:'每日推荐',all:'全部论文',saved:'稍后阅读',history:'每日归档',stats:'研究统计',ideas:'研究 Idea',arxiv:'arXiv',hf:'Hugging Face',scholar:'Google Scholar',library:'Zotero 文献库',settings:'设置与同步'};
+const names={today:'每日推荐',all:'全部论文',saved:'稍后阅读',deep:'精读清单',history:'每日归档',stats:'研究统计',ideas:'研究 Idea',arxiv:'arXiv',hf:'Hugging Face',scholar:'Google Scholar',library:'Zotero 文献库',settings:'设置与同步'};
 const focusLabels={llm:'大语言模型',multimodal:'多模态理解',vla:'具身智能 · VLA',world_model:'具身智能 · 世界模型',image:'图像生成与编辑',video:'视频生成与鉴伪',vision:'视觉感知',medical:'医学影像'};
 const focusDomains=settings=>settings.focus_domains??['multimodal','vla','world_model'];
 const stepNames={papers:'抓取与推荐论文',ideas:'生成与审阅 Idea',export:'导出 Markdown'};
@@ -11,6 +11,13 @@ const stepStates={pending:'待运行',running:'进行中',done:'已完成',warni
 const runStates={idle:'尚未运行',running:'运行中',completed:'已完成',completed_with_warnings:'完成，有提醒',error:'失败',interrupted:'已中断'};
 const state={view:'today',day:'',papers:[],history:{days:[],runs:[]},status:null,query:'',sort:'score',filter:'all',hideRead:false,limit:30,startingWorkflow:false,startingIdeas:false,expandedReasons:new Set(),ideaRecord:null,ideaJob:{running:false},dayWorkflow:null,exportResult:null};
 const activity={mode:'year',year:null,month:'',days:365,metric:'tokens',selected:'',report:null,error:''};
+const selectedPapers=new Map();
+const batchLimit=500;
+function importTask(kind){
+ return {kind,papers:new Map(),mode:'prepare',connection:null,job:null,reading:null,detecting:null,starting:false,sending:false,reviewed:false,readError:'',submitError:'',reviewIds:new Set(),timer:null};
+}
+const zotero=importTask('zotero'),reminders=importTask('reminders');
+let activeImport=zotero,markingDeep=false;
 const activityMetrics={
  tokens:{label:'模型用量',unit:'tokens',basis:'按每日流程实际启动的日期，汇总流程中已记录的 token 用量。'},
  papers:{label:'抓取论文',unit:'篇',basis:'按归档日期统计当天抓取并归档的论文。'},
@@ -130,7 +137,7 @@ async function load({preserveEdits=false}={}){
   if(revision!==viewRevision)return;
   const day=state.day||status.today;
   const [history,papers,ideas,dayWorkflow,stats]=await Promise.all([
-   api('/history'),view==='stats'?null:api('/papers?'+(view==='saved'?'saved=true':'day='+day)),
+   api('/history'),view==='stats'?null:api('/papers?'+(view==='saved'?'saved=true':view==='deep'?'deep_read=true':'day='+day)),
    view==='ideas'?api('/ideas?day='+day):null,
    status.workflow?.day===day?status.workflow:api('/workflow?day='+day),
    view==='stats'?api(statsPath(status.today)).then(report=>({report}),err=>({error:err.message})):null
@@ -160,34 +167,207 @@ function sourceBadges(p){return p.sources.map(s=>`<span class="badge ${esc(s)}">
 function fieldBadges(p){return (p.evidence.domains||[{label:'待分类',basis:'下次同步时标注领域'}]).map(d=>`<span class="field-badge" title="${esc('自动领域标签 · '+d.basis)}">${esc(d.label)}</span>`).join('')}
 function card(p){
  const m=p.evidence.matches?.[0];const reason=p.analysis?.relevance_reason;
- return `<article class="paper-card ${p.read?'read-card':''}"><div class="paper-top">${sourceBadges(p)}${p.evidence.in_library?'<span class="badge subtle">已在库中</span>':''}${p.analysis?`<span class="badge">AI 评价 ${p.analysis.relevance_score}</span>`:''}<span class="score" title="相关分是排序指标，不代表相关概率">✧ 相关分 <strong>${p.score.toFixed(1)}</strong></span></div>
+ return `<article class="paper-card ${p.read?'read-card':''}"><div class="paper-top"><label class="paper-pick" title="选择论文"><input type="checkbox" data-zotero-paper="${esc(p.id)}" aria-label="选择论文：${esc(p.title)}" ${selectedPapers.has(p.id)?'checked':''}></label>${sourceBadges(p)}${p.evidence.in_library?'<span class="badge subtle">已在库中</span>':''}${p.analysis?`<span class="badge">AI 评价 ${p.analysis.relevance_score}</span>`:''}<span class="score" title="相关分是排序指标，不代表相关概率">✧ 相关分 <strong>${p.score.toFixed(1)}</strong></span></div>
  <div class="paper-fields"><span>领域</span>${fieldBadges(p)}</div><h3 class="paper-title"><button data-detail="${esc(p.id)}">${esc(p.title)}</button></h3><div class="authors">${esc((p.authors||[]).slice(0,5).join(', '))}${p.authors?.length>5?' et al.':''} ${p.published?' · '+esc(p.published):''}</div>
  <p class="paper-summary">${esc(p.analysis?.summary_zh||p.abstract||'暂无摘要，可打开原文查看。')}</p>
  ${reason||m?`<div class="match-hint ${reason?'ai-relevance':''} ${state.expandedReasons.has(p.id)?'expanded':''}"><div class="relevance-text" id="relevance-${esc(encodeURIComponent(p.id))}">${reason?'AI 相关性解读：'+esc(reason):`与你收藏的 <span>「${esc(m.title)}」</span> 相近`}</div>${reason?`<button class="relevance-toggle" data-relevance="${esc(p.id)}" aria-controls="relevance-${esc(encodeURIComponent(p.id))}" aria-expanded="${state.expandedReasons.has(p.id)}">${state.expandedReasons.has(p.id)?'收起解读':'展开完整解读'}</button>`:''}</div>`:''}
- <div class="paper-footer"><a href="${safeUrl(p.url)}" target="_blank" rel="noreferrer">原文</a>${p.pdf?`<a href="${safeUrl(p.pdf)}" target="_blank" rel="noreferrer">PDF</a>`:''}${p.code?`<a href="${safeUrl(p.code)}" target="_blank" rel="noreferrer">Code</a>`:''}${p.votes?`<span>♡ ${p.votes}</span>`:''}<span class="spacer"></span><button class="icon-button ${p.read?'active':''}" data-action="read" data-id="${esc(p.id)}">${p.read?'✓ 已读':'○ 标为已读'}</button><button class="icon-button ${p.saved?'active':''}" data-action="saved" data-id="${esc(p.id)}">${p.saved?'★ 已收藏':'☆ 稍后阅读'}</button></div></article>`;
+ <div class="paper-footer"><a href="${safeUrl(p.url)}" target="_blank" rel="noreferrer">原文</a>${p.pdf?`<a href="${safeUrl(p.pdf)}" target="_blank" rel="noreferrer">PDF</a>`:''}${p.code?`<a href="${safeUrl(p.code)}" target="_blank" rel="noreferrer">Code</a>`:''}${p.votes?`<span>♡ ${p.votes}</span>`:''}<span class="spacer"></span><button class="icon-button ${p.deep_read?'active':''}" data-action="deep_read" data-id="${esc(p.id)}" aria-pressed="${Boolean(p.deep_read)}" aria-label="${p.deep_read?'从精读清单移除':'标为精读'}：${esc(p.title)}">${p.deep_read?'▣ 已标精读':'▢ 标为精读'}</button><button class="icon-button ${p.read?'active':''}" data-action="read" data-id="${esc(p.id)}">${p.read?'✓ 已读':'○ 标为已读'}</button><button class="icon-button ${p.saved?'active':''}" data-action="saved" data-id="${esc(p.id)}">${p.saved?'★ 已收藏':'☆ 稍后阅读'}</button></div></article>`;
 }
 function latestRun(){return state.history.runs.find(r=>r.day===state.day)}
 function sideRail(){
- const profile=state.status.profile;const run=latestRun();const topics=profile.collections.filter(c=>!c.parent).slice(0,7);
+ const profile=state.status.profile;const run=state.view==='deep'?null:latestRun();const topics=profile.collections.filter(c=>!c.parent).slice(0,7);
  return `<aside class="right-rail"><section class="side-panel"><h3>你的研究画像</h3><div class="profile-mark"><div class="connection-mark">Z</div><div><strong>Zotero Library</strong><small>${profile.selected_count} 篇文献参与推荐</small></div></div><div class="topic-tags">${topics.map(c=>`<span>${esc(c.name)}</span>`).join('')||'<span>导入文献后建立画像</span>'}</div><p><strong>优先研究方向</strong><br>${esc(focusDomains(state.status.settings).map(id=>focusLabels[id]).filter(Boolean).join('、')||'未选择')}</p><button class="side-link" data-go="library">管理文献库</button></section>
- <section class="side-panel"><h3>${state.view==='saved'?'收藏来源':'本日数据来源'}</h3>${Object.entries(sourceNames).map(([s,n])=>{const r=run?.report.sources?.[s];const count=state.papers.filter(p=>p.sources.includes(s)).length;return `<div class="source-row"><span>${n}</span><strong>${count} <small>篇</small></strong></div>${r?.status==='error'?'<p style="color:#b56c47">'+esc(r.message||r.errors?.join('; '))+'</p>':''}`}).join('')}<div class="status-note">${run?`最近同步 ${new Date(run.started).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}`:'本日尚未同步'}<br>相同论文合并展示，保留各来源链接。</div></section>
+ <section class="side-panel"><h3>${state.view==='saved'?'收藏来源':state.view==='deep'?'精读论文来源':'本日数据来源'}</h3>${Object.entries(sourceNames).map(([s,n])=>{const r=run?.report.sources?.[s];const count=state.papers.filter(p=>p.sources.includes(s)).length;return `<div class="source-row"><span>${n}</span><strong>${count} <small>篇</small></strong></div>${r?.status==='error'?'<p style="color:#b56c47">'+esc(r.message||r.errors?.join('; '))+'</p>':''}`}).join('')}<div class="status-note">${state.view==='deep'?'跨日期精读记录':run?`最近同步 ${new Date(run.started).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}`:'本日尚未同步'}<br>相同论文合并展示，保留各来源链接。</div></section>
  <section class="quote-panel"><p class="eyebrow">A LITTLE LESS NOISE</p><h3>让好论文，<br>找到正在思考的你。</h3><p>相关分用于排序；点开论文，可查看它与你的文献库有什么联系。</p></section></aside>`;
 }
 function renderFeed(){
- const rows=filtered();const profile=state.status.profile;const run=latestRun();const recommended=state.papers.filter(high).length;
- const titles={today:'今天，读点什么？',all:'你的每日论文清单',saved:'留给下一次深入阅读',arxiv:'追踪研究的最新进展',hf:'社区正在关注的论文',scholar:'从 Scholar 延伸你的视野'};
- const subtitle=state.view==='saved'?'收藏跨日期保留，按自己的节奏继续阅读。':`${dateLabel(state.day)} · 基于 ${profile.selected_count} 篇 Zotero 文献发现相关研究`;
- $('#main').innerHTML=heading(titles[state.view],esc(subtitle),state.view!=='saved')+exportNotice()+jobBanner()+
- `<div class="stats"><div class="stat"><div class="stat-label">${state.view==='saved'?'收藏总数':'本日收录'}</div><strong>${state.papers.length}<small>篇论文</small></strong><span class="stat-icon">▤</span></div><div class="stat"><div class="stat-label">达到推荐阈值</div><strong>${recommended}<small>篇候选</small></strong><span class="stat-icon">✧</span></div><div class="stat"><div class="stat-label">已读论文</div><strong>${state.papers.filter(p=>p.read).length}<small>篇已读</small></strong><span class="stat-icon">✓</span></div><div class="stat"><div class="stat-label">研究文献库</div><strong>${profile.selected_count}<small>篇参考文献</small></strong><span class="stat-icon">▥</span></div></div>`+
+ const rows=filtered();const profile=state.status.profile;const run=state.view==='deep'?null:latestRun();const recommended=state.papers.filter(high).length;
+ const titles={today:'今天，读点什么？',all:'你的每日论文清单',saved:'留给下一次深入阅读',deep:'精读清单',arxiv:'追踪研究的最新进展',hf:'社区正在关注的论文',scholar:'从 Scholar 延伸你的视野'};
+ const subtitle=state.view==='saved'?'收藏跨日期保留，按自己的节奏继续阅读。':state.view==='deep'?'跨日期查看标为精读的论文。':`${dateLabel(state.day)} · 基于 ${profile.selected_count} 篇 Zotero 文献发现相关研究`;
+ $('#main').innerHTML=heading(titles[state.view],esc(subtitle),!['saved','deep'].includes(state.view))+exportNotice()+jobBanner()+
+ `<div class="stats"><div class="stat"><div class="stat-label">${state.view==='saved'?'收藏总数':state.view==='deep'?'精读论文':'本日收录'}</div><strong>${state.papers.length}<small>篇论文</small></strong><span class="stat-icon">▤</span></div><div class="stat"><div class="stat-label">达到推荐阈值</div><strong>${recommended}<small>篇候选</small></strong><span class="stat-icon">✧</span></div><div class="stat"><div class="stat-label">已读论文</div><strong>${state.papers.filter(p=>p.read).length}<small>篇已读</small></strong><span class="stat-icon">✓</span></div><div class="stat"><div class="stat-label">研究文献库</div><strong>${profile.selected_count}<small>篇参考文献</small></strong><span class="stat-icon">▥</span></div></div>`+
  (state.view==='scholar'?`<div class="notice info">导入 Google Scholar 提醒邮件（.eml / HTML）或 BibTeX，论文会进入当日记录并参与 Zotero 相关性排序。<div class="form-actions"><button class="button small" data-import="scholar">导入 Scholar 记录</button><a class="button small" href="https://scholar.google.com/scholar?scisbd=1&q=${encodeURIComponent(state.status.settings.keywords.join(' ')||'large language model')}" target="_blank" rel="noreferrer">打开 Scholar 检索</a><a href="https://scholar.google.com/scholar_alerts" target="_blank" rel="noreferrer">管理邮件提醒</a></div></div>`:'')+
  (run?.report.warnings?.length?`<div class="notice">${esc(run.report.warnings.join('；'))}</div>`:'')+
  (run?.report.sources?.arxiv?.truncated?`<div class="notice">arXiv 窗口内有 ${run.report.sources.arxiv.available} 篇论文，本次按配置读取最新 ${run.report.sources.arxiv.count} 篇。可在设置中提高抓取上限或缩小分类范围。</div>`:'')+
- `<div class="content-grid"><section><div class="feed-toolbar"><h2>${names[state.view]} <small id="result-count">${rows.length}</small></h2><div class="toolbar-controls"><label class="search-box">⌕ <input id="search" placeholder="搜索论文、作者…" aria-label="搜索论文" value="${esc(state.query)}"></label><select id="sort" class="select" aria-label="排序方式"><option value="score">按相关性</option><option value="date">按发布日期</option><option value="votes">按 HF 热度</option><option value="ai">按 AI 相关性</option></select></div></div><div class="filter-row"><button class="chip ${state.filter==='all'?'active':''}" data-filter="all">全部来源</button>${Object.entries(sourceNames).map(([s,n])=>`<button class="chip ${state.filter===s?'active':''}" data-filter="${s}">${n}</button>`).join('')}<label><input type="checkbox" id="hide-read" ${state.hideRead?'checked':''}>隐藏已读</label></div><div id="paper-list"></div></section>${sideRail()}</div>`;
+ `<div class="content-grid"><section><div class="feed-toolbar"><h2>${names[state.view]} <small id="result-count">${rows.length}</small></h2><div class="toolbar-controls"><label class="search-box">⌕ <input id="search" placeholder="搜索论文、作者…" aria-label="搜索论文" value="${esc(state.query)}"></label><select id="sort" class="select" aria-label="排序方式"><option value="score">按相关性</option><option value="date">按发布日期</option><option value="votes">按 HF 热度</option><option value="ai">按 AI 相关性</option></select></div></div><div class="filter-row"><button class="chip ${state.filter==='all'?'active':''}" data-filter="all">全部来源</button>${Object.entries(sourceNames).map(([s,n])=>`<button class="chip ${state.filter===s?'active':''}" data-filter="${s}">${n}</button>`).join('')}<label><input type="checkbox" id="hide-read" ${state.hideRead?'checked':''}>隐藏已读</label></div><div class="zotero-toolbar" role="group" aria-label="批量选择论文"><div class="zotero-selection"><label><input type="checkbox" id="zotero-all"><span id="zotero-all-label">全选当前显示的论文</span></label><span id="zotero-selection-count" role="status"></span></div><div class="zotero-tools"><button class="button small ghost" id="zotero-clear" disabled>清空选择</button><button class="button small" id="mark-deep" disabled>标为精读</button><button class="button small" id="zotero-open" aria-haspopup="dialog" disabled>导入 Zotero</button><button class="button small" id="reminders-open" aria-haspopup="dialog" aria-describedby="reminders-destination" disabled>加入 Paper 待读</button></div><div class="paper-import-notes"><span id="reminders-destination">提醒事项 · 项目 / Paper · 仅论文标题</span><button class="icon-button" id="zotero-recent" hidden>Zotero 记录</button><button class="icon-button" id="reminders-recent" hidden>提醒记录</button></div></div><div id="paper-list"></div></section>${sideRail()}</div>`;
  $('#sort').value=state.sort;renderCards();
 }
 function renderCards(){
  const rows=filtered();$('#result-count').textContent=rows.length;
- $('#paper-list').innerHTML=rows.length?rows.slice(0,state.limit).map(card).join('')+(rows.length>state.limit?'<button class="button load-more" id="load-more">加载更多论文</button>':''):`<div class="empty"><h3>${state.view==='saved'?'把值得读的论文留在这里':state.papers.length?'当前筛选下没有论文':'这一天的阅读清单还未生成'}</h3><p>${state.view==='saved'?'在论文卡片上点击「稍后阅读」，即可将它收藏到这里。':state.papers.length?'试试全部论文、调整推荐阈值或清空搜索。':'运行每日流程，生成这一天的论文推荐与研究 Idea。'}</p>${state.view==='today'&&state.papers.length?'<button class="button" data-go="all">查看全部论文</button>':state.view==='saved'?'':`<button class="button primary" data-workflow ${state.startingWorkflow||state.status.workflow?.running||state.ideaJob?.running||state.status.job.running?'disabled':''}>运行所选日期流程</button>`}</div>`;
+ $('#paper-list').innerHTML=rows.length?rows.slice(0,state.limit).map(card).join('')+(rows.length>state.limit?'<button class="button load-more" id="load-more">加载更多论文</button>':''):`<div class="empty"><h3>${state.papers.length?'当前筛选下没有论文':state.view==='deep'?'还没有标为精读的论文':state.view==='saved'?'把值得读的论文留在这里':'这一天的阅读清单还未生成'}</h3><p>${state.view==='deep'?(state.papers.length?'试试调整筛选条件或清空搜索。':'在论文卡片上点击「标为精读」，或勾选多篇论文批量标记。'):state.view==='saved'?'在论文卡片上点击「稍后阅读」，即可将它收藏到这里。':state.papers.length?'试试全部论文、调整推荐阈值或清空搜索。':'运行每日流程，生成这一天的论文推荐与研究 Idea。'}</p>${state.view==='today'&&state.papers.length?'<button class="button" data-go="all">查看全部论文</button>':['saved','deep'].includes(state.view)?'':`<button class="button primary" data-workflow ${state.startingWorkflow||state.status.workflow?.running||state.ideaJob?.running||state.status.job.running?'disabled':''}>运行所选日期流程</button>`}</div>`;
+ updatePaperSelection();
+}
+function updatePaperSelection(){
+ if(!$('#zotero-all'))return;
+ const boxes=document.querySelectorAll('[data-zotero-paper]');
+ let visibleSelected=0;
+ for(const box of boxes){
+  box.checked=selectedPapers.has(box.dataset.zoteroPaper);
+  if(box.checked)visibleSelected++;
+ }
+ const count=selectedPapers.size,outside=count-visibleSelected;
+ const all=$('#zotero-all');
+ all.checked=boxes.length>0&&boxes.length===visibleSelected;
+ all.indeterminate=visibleSelected>0&&visibleSelected<boxes.length;
+ all.disabled=!boxes.length;
+ $('#zotero-all-label').textContent=`全选当前显示的 ${boxes.length} 篇`;
+ const limitNote=count>batchLimit?` · 每批最多 ${batchLimit} 篇，请减少选择`:'';
+ $('#zotero-selection-count').textContent=`已选 ${count} 篇`+(outside?`（${outside} 篇在当前列表外）`:'')+limitNote;
+ $('#zotero-clear').disabled=!count;
+ const invalid=!count||count>batchLimit;
+ $('#mark-deep').disabled=invalid||markingDeep;
+ for(const task of [zotero,reminders]){
+  $('#'+task.kind+'-open').disabled=invalid||task.starting||task.sending||Boolean(task.job?.running);
+  const recent=$('#'+task.kind+'-recent');
+  recent.hidden=!task.job?.id&&!task.readError;
+  recent.disabled=task.starting||task.sending;
+  const name=task===reminders?'提醒':'Zotero';
+  recent.textContent=name+(task.job?.running?'进度':'记录');
+ }
+}
+function selectPaper(box,checked){
+ const id=box.dataset.zoteroPaper;
+ if(checked)selectedPapers.set(id,box.closest('.paper-card').querySelector('.paper-title').textContent);
+ else selectedPapers.delete(id);
+}
+function writeImportJob(task,job){
+ const previous=task.job;
+ task.job=job;
+ if(job.running)task.mode='record';
+ if(job.id&&!job.running&&previous&&(previous.running||previous.id!==job.id)){
+  const saved=(job.results||[]).filter(row=>row.status==='imported'||row.status==='existing');
+  if(task===zotero)for(const row of saved)selectedPapers.delete(row.id);
+  if(saved.length)load({preserveEdits:true}).catch(err=>toast('论文列表刷新失败。'+err.message));
+ }
+ updatePaperSelection();
+}
+function readImportJob(task){
+ if(task.reading)return task.reading;
+ clearTimeout(task.timer);
+ task.reading=api('/'+task.kind+'/import').then(job=>{
+  task.readError='';
+  writeImportJob(task,job);
+ }).catch(err=>{task.readError='无法读取任务进度。'+err.message}).finally(()=>{
+  task.reading=null;
+  updatePaperSelection();renderImportDialog(task);
+  if(task.job?.running)task.timer=setTimeout(()=>readImportJob(task),1800);
+ });
+ renderImportDialog(task);
+ return task.reading;
+}
+async function detectImportTarget(task){
+ if(task.detecting)return task.detecting;
+ if(task.sending)return;
+ task.connection=null;task.submitError='';task.reviewed=false;
+ task.detecting=api('/'+task.kind+'/status').then(connection=>{task.connection=connection}).catch(err=>{
+  task.connection={message:'连接失败。'+err.message};
+ }).finally(()=>{task.detecting=null;renderImportDialog(task)});
+ renderImportDialog(task);
+ return task.detecting;
+}
+function needsReview(task){
+ return [...task.reviewIds].some(id=>task.papers.has(id))||Boolean(task.job?.results?.some(row=>row.status==='uncertain'&&task.papers.has(row.id)));
+}
+function unfinishedPapers(task){
+ return (task.job?.results||[]).filter(row=>row.status!=='imported'&&row.status!=='existing');
+}
+function targetReady(task){
+ const connection=task.connection;
+ return task===reminders?connection?.available&&connection.installed:connection?.connected&&connection.editable&&connection.target?.id;
+}
+function canSubmitImport(task){
+ return Boolean(task.mode==='prepare'&&task.papers.size&&task.papers.size<=batchLimit&&targetReady(task)&&
+  !task.detecting&&!task.sending&&!task.reading&&!task.readError&&task.job&&!task.job.running&&
+  (!needsReview(task)||task.reviewed));
+}
+function renderImportDialog(task){
+ if(activeImport!==task||!$('#zotero-dialog').open)return;
+ const reminder=task===reminders, verb=reminder?'加入':'导入';
+ const prepare=task.mode==='prepare',job=task.job;
+ $('#zotero-title').textContent=reminder?(prepare?'加入 Paper 待读':'Paper 提醒记录'):(prepare?'导入 Zotero':'Zotero 导入记录');
+ $('#zotero-prepare').hidden=!prepare;
+ $('#zotero-record').hidden=prepare;
+ $('#zotero-confirm').hidden=!prepare;
+ $('#zotero-read-error').hidden=!task.readError;
+ $('#zotero-read-error span').textContent=task.readError;
+ $('#zotero-reload').disabled=Boolean(task.reading);
+ $('#zotero-retry').hidden=true;
+ if(prepare){
+  const connection=task.connection;
+  const target=reminder?(connection?.target||'项目 / Paper'):(connection?.target?.name||'');
+  const ready=targetReady(task);
+  $('#zotero-target-note').textContent=reminder?'在「项目」列表的「Paper」父提醒下添加子任务。':'要更换位置，请在 Zotero 中选中目标集合，再点「重新检测」。';
+  if(reminder&&connection?.available&&!connection.installed)$('#zotero-target-note').textContent='请按 README 安装「'+(connection.shortcut||'Daily Research - Add Paper')+'」快捷指令，再重新检测。';
+  $('#zotero-meta-note').textContent=reminder?'每条子任务只保存完整论文标题，加入后会标为精读。':'保存标题、作者、摘要、DOI、链接和标签。PDF 需另行下载。';
+  $('#zotero-review-label').textContent='我已在'+(reminder?'提醒事项':' Zotero ')+'核对，允许重试未确认项';
+  $('#zotero-reviewed').checked=task.reviewed;
+  $('#zotero-target').textContent=task.detecting?(reminder?'正在检测快捷指令…':'正在检测 Zotero…'):ready?target:
+   [target,connection?.message||'请重新检测保存位置。'].filter(Boolean).join(' · ');
+  $('#zotero-detect').disabled=Boolean(task.detecting||task.sending);
+  $('#zotero-selected-heading').textContent=`待${verb}论文（${task.papers.size} 篇）`;
+  $('#zotero-titles').innerHTML=Array.from(task.papers.values(),title=>`<li>${esc(title)}</li>`).join('');
+  $('#zotero-review').hidden=!needsReview(task);
+  $('#zotero-reviewed').disabled=task.sending;
+  const error=task.submitError||(task.papers.size>batchLimit?`每批最多 ${batchLimit} 篇，请关闭窗口并减少选择。`:'');
+  $('#zotero-submit-error').textContent=error;
+  $('#zotero-submit-error').hidden=!error;
+  const confirm=$('#zotero-confirm');
+  confirm.disabled=task.starting||!canSubmitImport(task);
+  confirm.textContent=task.sending?'正在提交…':`确认${verb} ${task.papers.size} 篇`;
+  return;
+ }
+ const hasJob=Boolean(job?.id);
+ $('#zotero-job-target').textContent=job?.target?.name?'保存位置 · '+job.target.name:'';
+ const states={running:'正在'+verb,completed:verb+'完成',partial:'部分项目未完成',interrupted:'任务已中断'};
+ $('#zotero-progress').textContent=hasJob?`${states[job.status]||job.status} · ${number(job.processed)} / ${number(job.total)} 篇`:
+  task.reading?'正在读取记录…':task.readError?'':'暂无记录';
+ const bar=$('#zotero-progress-bar');
+ bar.hidden=!job?.running;
+ if(job?.running){bar.max=job.total||1;bar.value=job.processed||0}
+ const labels={imported:'已'+verb,existing:'已存在',failed:'失败',uncertain:'未确认'};
+ $('#zotero-counts').textContent=hasJob?Object.entries(labels).map(([key,label])=>label+' '+number(job.counts?.[key])).join(' · '):'';
+ $('#zotero-job-message').textContent=[...new Set([job?.message,job?.error].filter(Boolean))].join(' ');
+ const rowLabels={...labels,pending:'待处理',importing:verb+'中'};
+ $('#zotero-results').innerHTML=(job?.results||[]).map(row=>`<li><span class="zotero-row-state" data-status="${esc(row.status)}">${rowLabels[row.status]||esc(row.status)}</span><div>${esc(row.title||row.id)}${row.message?`<small>${esc(row.message)}</small>`:''}</div></li>`).join('');
+ if(hasJob&&!job.running&&unfinishedPapers(task).length){
+  const retry=$('#zotero-retry');
+  retry.hidden=false;retry.disabled=Boolean(task.reading||task.readError);
+  retry.textContent=`选择未完成的 ${unfinishedPapers(task).length} 篇`;
+ }
+}
+async function openImportDialog(task,mode,papers=selectedPapers){
+ activeImport=task;
+ task.mode=task.job?.running?'record':mode;
+ if(task.mode==='prepare'&&!task.sending){task.papers=new Map(papers);task.reviewed=false}
+ const dialog=$('#zotero-dialog');
+ if(!dialog.open)dialog.showModal();
+ renderImportDialog(task);
+ const target=task.mode==='prepare'&&!task.sending?detectImportTarget(task):null;
+ await Promise.all([target,readImportJob(task)]);
+}
+async function submitImport(task){
+ if(!canSubmitImport(task))return;
+ const previousId=task.job?.id;
+ const body={paper_ids:[...task.papers.keys()],retry_uncertain:needsReview(task)&&task.reviewed};
+ if(task===zotero)body.target_id=task.connection.target.id;
+ task.sending=true;task.submitError='';
+ renderImportDialog(task);updatePaperSelection();
+ try{
+  const job=await api('/'+task.kind+'/import',{method:'POST',body});
+  task.mode='record';
+  for(const id of body.paper_ids)task.reviewIds.delete(id);
+  writeImportJob(task,job);
+  if(activeImport===task&&$('#zotero-dialog').open)$('#zotero-title').focus({preventScroll:true});
+  if(job.running)await readImportJob(task);
+ }catch(err){
+  task.connection=null;
+  task.submitError=err.message+' 请重新检测保存位置后再确认。';
+  if(/未确认|不确定|uncertain/i.test(err.message))for(const id of body.paper_ids)task.reviewIds.add(id);
+  await readImportJob(task);
+  if(task.job?.id&&task.job.id!==previousId)task.mode='record';
+ }finally{
+  task.sending=false;renderImportDialog(task);updatePaperSelection();
+ }
 }
 function renderLibrary(){const p=state.status.profile;
  $('#main').innerHTML=heading('你的研究，从这里开始','本机文献只读同步。标题、摘要、标签与收藏时间共同形成推荐画像。',false)+jobBanner()+
@@ -250,6 +430,31 @@ document.addEventListener('click',async e=>{
  if(t.dataset.generateIdeas!==undefined)await generateIdeas(t);
  if(t.dataset.view)await navigate(t.dataset.view);
  if(t.dataset.go)await navigate(t.dataset.go);
+ if(t.id==='zotero-clear'){selectedPapers.clear();updatePaperSelection()}
+ if(t.id==='mark-deep'&&!markingDeep){
+  markingDeep=true;updatePaperSelection();
+  try{
+   const result=await api('/paper-state/batch',{method:'PATCH',body:{paper_ids:[...selectedPapers.keys()],deep_read:true}});
+   await load({preserveEdits:true});toast('已标记 '+number(result.updated)+' 篇精读论文');
+  }finally{markingDeep=false;updatePaperSelection()}
+ }
+ if(t.id==='zotero-open'||t.id==='zotero-recent')await openImportDialog(zotero,t.id==='zotero-open'?'prepare':'record');
+ if(t.id==='reminders-recent')await openImportDialog(reminders,'record');
+ if(t.id==='reminders-open'&&!reminders.starting&&!reminders.sending){
+  reminders.starting=true;updatePaperSelection();
+  try{
+   await openImportDialog(reminders,'prepare');
+   if(canSubmitImport(reminders))await submitImport(reminders);
+  }finally{reminders.starting=false;renderImportDialog(reminders);updatePaperSelection()}
+ }
+ if(t.id==='zotero-detect')await detectImportTarget(activeImport);
+ if(t.id==='zotero-reload')await readImportJob(activeImport);
+ if(t.id==='zotero-confirm')await submitImport(activeImport);
+ if(t.id==='zotero-retry'){
+  const retry=new Map(unfinishedPapers(activeImport).map(row=>[row.id,row.title||row.id]));
+  for(const [id,title] of retry)selectedPapers.set(id,title);
+  updatePaperSelection();$('#zotero-title').focus();await openImportDialog(activeImport,'prepare',retry);
+ }
  if(t.dataset.statsMetric){
   activity.metric=t.dataset.statsMetric;
   renderStats();
@@ -270,7 +475,18 @@ document.addEventListener('click',async e=>{
  if(t.id==='close-dialog')$('#paper-dialog').close();
  if(t.dataset.filter){state.filter=t.dataset.filter;state.limit=30;render()}
  if(t.id==='load-more'){state.limit+=30;renderCards()}
- if(t.dataset.action){const p=state.papers.find(x=>x.id===t.dataset.id);const key=t.dataset.action;await api('/paper-state?id='+encodeURIComponent(p.id),{method:'PATCH',body:{[key]:!p[key]}});p[key]=!p[key];if(state.view==='saved'&&!p.saved)state.papers=state.papers.filter(x=>x.id!==p.id);render()}
+ if(t.dataset.action){
+  const id=t.dataset.id,key=t.dataset.action,paper=state.papers.find(row=>row.id===id);
+  if(!paper||t.disabled)return;
+  const value=!paper[key];t.disabled=true;
+  await api('/paper-state?id='+encodeURIComponent(id),{method:'PATCH',body:{[key]:value}});
+  const current=state.papers.find(row=>row.id===id);
+  if(current&&$('#paper-list')){
+   current[key]=value;
+   if((state.view==='saved'&&!current.saved)||(state.view==='deep'&&!current.deep_read))state.papers=state.papers.filter(row=>row.id!==id);
+   render();
+  }
+ }
  if(t.id==='refresh-library'){t.dataset.pending='true';t.disabled=true;toast('正在读取本机 Zotero…');try{await api('/library/sync',{method:'POST'});await load();toast('文献库已更新')}finally{delete t.dataset.pending;updateControls()}}
  if(t.id==='save-collections'||t.id==='all-collections'){const s={...state.status.settings,collection_ids:t.id==='all-collections'?[]:[...document.querySelectorAll('[name=collection]:checked')].map(x=>Number(x.value))};await api('/settings',{method:'PUT',body:s});await load();toast('推荐范围已保存，下次同步应用')}
  if(t.id==='test-llm'){t.disabled=true;$('#llm-test-result').textContent='测试中…';const result=await api('/llm/test',{method:'POST'});$('#llm-test-result').textContent=result.message;t.disabled=false}
@@ -282,6 +498,12 @@ document.addEventListener('change',async e=>{
  try{
  if(t.id==='day-input'&&t.value){state.day=t.value;state.exportResult=null;await load()}
  if(t.id==='sort'){state.sort=t.value;renderCards()}
+ if(t.hasAttribute('data-zotero-paper')){selectPaper(t,t.checked);updatePaperSelection()}
+ if(t.id==='zotero-all'){
+  for(const box of document.querySelectorAll('[data-zotero-paper]'))selectPaper(box,t.checked);
+  updatePaperSelection();
+ }
+ if(t.id==='zotero-reviewed'){activeImport.reviewed=t.checked;$('#zotero-confirm').disabled=!canSubmitImport(activeImport)}
  if(['stats-mode','stats-range','stats-year','stats-month'].includes(t.id)){
   if(!t.reportValidity())return;
   if(t.id==='stats-mode')activity.mode=t.value;
@@ -297,8 +519,12 @@ document.addEventListener('change',async e=>{
 });
 document.addEventListener('submit',e=>{if(e.target.id==='settings-form')saveSettings(e)});
 $('#paper-dialog').addEventListener('click',e=>{if(e.target===$('#paper-dialog'))$('#paper-dialog').close()});
+$('#zotero-dialog').addEventListener('close',()=>{
+ if(document.activeElement===document.body)($('#'+activeImport.kind+'-recent:not([hidden]):enabled')||$('#'+activeImport.kind+'-open:enabled')||$('#zotero-all:enabled'))?.focus({preventScroll:true});
+});
 window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(names[v]&&v!==state.view)navigate(v).catch(e=>toast(e.message))});
 state.view=names[location.hash.slice(1)]?location.hash.slice(1):'today';
+readImportJob(zotero);readImportJob(reminders);
 load().catch(e=>{$('#main').innerHTML=`<div class="empty"><h3>暂时无法连接服务</h3><p>${esc(e.message)}</p><button class="button" onclick="location.reload()">重试</button></div>`});
 async function pollStatus(){
  if(polling||loadingView||state.startingWorkflow||state.startingIdeas||!state.status)return;

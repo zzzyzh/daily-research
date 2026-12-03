@@ -9,8 +9,22 @@ from .config import DATA
 def dumps(x): return json.dumps(x,ensure_ascii=False)
 def normalized_title(title): return re.sub(r'[^\w]', '', title.casefold())
 def arxiv_id(value):
-    m=re.search(r'(?:arxiv:|arxiv\.org/(?:abs|pdf)/|huggingface\.co/papers/)?((?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7}))(?:v\d+)?', value or '',re.I)
-    return m[1] if m else ''
+    value = (value or '').strip()
+    link = re.fullmatch(
+        r'(?:https?://)?(?:(?:[a-z0-9-]+\.)*arxiv\.org/(abs|pdf)|(?:www\.)?huggingface\.co/papers)'
+        r'/([^?#]+?)/?(?:[?#].*)?', value, re.I)
+    if link:
+        value = link[2]
+        if (link[1] or '').lower() == 'pdf' and value.lower().endswith('.pdf'):
+            value = value[:-4]
+    else:
+        value = re.sub(r'^arxiv:\s*', '', value, flags=re.I)
+    # Both styles begin their numerical part with the submission year and month.
+    match = re.fullmatch(
+        r'((?:[0-9]{2}(?:0[1-9]|1[0-2])\.[0-9]{4,5}|'
+        r'[a-z-]+(?:\.[a-z]{2})?/[0-9]{2}(?:0[1-9]|1[0-2])[0-9]{3}))(?:v[0-9]+)?',
+        value, re.I)
+    return match[1] if match else ''
 
 def identity(p):
     aid=p.get('arxiv_id') or arxiv_id(p.get('url',''))
@@ -43,6 +57,8 @@ def init_db():
         );
         CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY,day TEXT,started TEXT,finished TEXT,status TEXT,report TEXT);
         ''')
+        if 'deep_read' not in [r[1] for r in db.execute('PRAGMA table_info(papers)')]:
+            db.execute('ALTER TABLE papers ADD COLUMN deep_read INTEGER NOT NULL DEFAULT 0')
         if 'sources' not in [r[1] for r in db.execute('PRAGMA table_info(daily)')]:
             db.execute("ALTER TABLE daily ADD COLUMN sources TEXT DEFAULT '[]'")
 
@@ -75,14 +91,14 @@ def ingest(day, papers):
             ids.append(pid)
     return list(dict.fromkeys(ids))
 
-def papers_for(day=None):
+def papers_for(day=None, deep_read=False):
     with connection() as db:
         if day:
             rows=db.execute('SELECT p.*,d.score,d.evidence,d.sources AS day_sources FROM papers p JOIN daily d ON d.paper_id=p.id WHERE d.day=? ORDER BY d.score DESC,p.id',(day,)).fetchall()
         else: rows=db.execute("""SELECT p.*,COALESCE(d.score,0) AS score,COALESCE(d.evidence,'{}') AS evidence,COALESCE(d.sources,'[]') AS day_sources
             FROM papers p LEFT JOIN daily d ON d.paper_id=p.id AND d.day=(SELECT MAX(d2.day) FROM daily d2 WHERE d2.paper_id=p.id)
-            WHERE p.saved=1 ORDER BY d.day DESC,d.score DESC""").fetchall()
-    return [{**json.loads(r['metadata']),'saved':bool(r['saved']),'read':bool(r['read']),'score':r['score'],'evidence':json.loads(r['evidence']),'sources':json.loads(r['day_sources'])} for r in rows]
+            WHERE (?=1 AND p.deep_read=1) OR (?=0 AND p.saved=1) ORDER BY d.day DESC,d.score DESC""", (int(deep_read), int(deep_read))).fetchall()
+    return [{**json.loads(r['metadata']),'saved':bool(r['saved']),'read':bool(r['read']),'deep_read':bool(r['deep_read']),'score':r['score'],'evidence':json.loads(r['evidence']),'sources':json.loads(r['day_sources'])} for r in rows]
 
 def save_scores(day,ranked):
     with connection() as db:
