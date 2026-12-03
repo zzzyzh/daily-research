@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="基于 Zotero 文献库的个人每日论文阅读工作台。"><title>Daily Research · 研究从这里开始</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%23365de9'/%3E%3Cpath d='M12 10h10l7 7v13H12zM22 10v8h7M16 23h9M16 27h6' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script>
+</head>
+<body>
+<aside class="sidebar">
+<a class="brand" href="#today"><span class="brand-icon">▤</span><span>Daily Research<small>YOUR RESEARCH, IN FOCUS</small></span></a>
+<div class="workspace-label">个人研究工作台</div>
+<nav id="navigation" aria-label="主导航">
+<button data-view="today" class="nav active"><span>▧</span>每日推荐</button>
+<button data-view="all" class="nav"><span>▦</span>全部论文<span id="nav-count" class="nav-count">0</span></button>
+<button data-view="saved" class="nav"><span>☆</span>稍后阅读</button>
+<button data-view="history" class="nav"><span>◷</span>每日归档</button>
+<button data-view="stats" class="nav"><span aria-hidden="true">▥</span>研究统计</button>
+<button data-view="ideas" class="nav"><span>✧</span>研究 Idea</button>
+<div class="workspace-label">发现来源</div>
+<button data-view="arxiv" class="nav"><span class="source-symbol">a</span>arXiv</button>
+<button data-view="hf" class="nav"><span class="source-symbol">🤗</span>Hugging Face</button>
+<button data-view="scholar" class="nav"><span class="source-symbol">G</span>Google Scholar</button>
+<div class="workspace-label">研究偏好</div>
+<button data-view="library" class="nav"><span>▥</span>Zotero 文献库</button>
+<button data-view="settings" class="nav"><span>⚙</span>设置与同步</button>
+</nav>
+<div class="sidebar-bottom"><div class="connection-mark">Z</div><div>Zotero 本地连接<small id="sidebar-library">正在读取文献库</small></div></div>
+</aside>
+<div class="main-shell">
+<header class="topbar"><div class="breadcrumb">工作台 <span>/</span> <strong id="breadcrumb-title">每日推荐</strong></div><div class="top-actions"><span class="local-label"><i></i> 本地运行</span><button id="workflow-button" class="button primary" data-workflow disabled>一键运行今日流程</button></div></header>
+<div class="workflow-wrap" id="workflow-wrap" hidden><section class="workflow-panel" id="workflow-panel" aria-label="每日流程进度"></section><p id="workflow-poll-error" role="status" hidden>进度更新暂时中断，正在重新连接…</p></div>
+<main id="main"><div class="loading">正在连接你的研究工作台…</div></main>
+<footer>DAILY RESEARCH <span>以你的文献库为起点，发现下一篇值得读的论文。</span><a href="https://github.com/TideDra/zotero-arxiv-daily" target="_blank" rel="noreferrer">Inspired by Zotero-arXiv-Daily</a></footer>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="paper-dialog"><div id="paper-detail"></div></dialog>
+<input type="file" id="library-file" accept=".json,.bib" hidden><input type="file" id="scholar-file" accept=".eml,.html,.htm,.bib,.json" hidden>
+</body></html>

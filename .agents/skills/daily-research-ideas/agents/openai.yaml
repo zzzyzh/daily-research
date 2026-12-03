@@ -1,0 +1,3 @@
+interface:
+  display_name: "Daily Research · 研究想法"
+  short_description: "维护基于每日论文的想法生成、独立复核、断点续跑与 Markdown 导出"

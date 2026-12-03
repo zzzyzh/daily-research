@@ -1,0 +1,11 @@
+.venv/
+data/
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+.env
+
+# Local environment variants may contain credentials.
+.env.*
+!.env.example

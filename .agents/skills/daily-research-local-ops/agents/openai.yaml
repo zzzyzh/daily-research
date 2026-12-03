@@ -1,0 +1,3 @@
+interface:
+  display_name: "Daily Research · 本地运行"
+  short_description: "维护本机阅读服务、一键同步任务与独立 cli2api 模型网关"

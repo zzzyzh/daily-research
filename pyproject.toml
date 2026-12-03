@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "daily-research"
+version = "0.1.0"
+description = "A local research inbox powered by Zotero, arXiv and Hugging Face"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "AGPL-3.0-only"}
+dynamic = ["dependencies"]
+
+[project.scripts]
+daily-research = "daily_paper.__main__:main"
+
+[project.optional-dependencies]
+semantic = ["sentence-transformers>=3.4,<4"]
+dev = ["pytest>=8,<9"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+include = ["daily_paper*"]
+
+[tool.setuptools.package-data]
+daily_paper = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

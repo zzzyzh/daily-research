@@ -1,0 +1,3 @@
+interface:
+  display_name: "Daily Research · 论文来源"
+  short_description: "扩展论文来源与 Zotero 匹配，保持每日来源和推荐依据可追溯"
