@@ -294,7 +294,7 @@ python3 scripts/launch.py --page-only
 3. 点击“导入 Zotero”，从「保存位置」下拉框选择集合。新建集合后点击「刷新集合」。
 4. 确认导入后，页面显示逐篇结果。关闭弹窗不会取消任务，重新打开或刷新页面后仍可查看进度。
 
-导入保存标题、作者、摘要、日期、DOI、arXiv 标识、链接和标签。arXiv 论文会尝试下载 PDF 文件，其他论文可由 Zotero 查找可用全文。结果分别显示条目与 PDF 的保存状态。需要在浏览器登录的论文，可打开原文后使用 Chrome 的 Zotero Connector；已有条目可以在 Zotero 中使用「查找可用的 PDF」补附件。已在目标文献库中的论文按 arXiv ID、DOI 或规范化标题跳过，不会移动已有条目到另一个集合。成功项和已存在项从勾选中移除，失败项可以重试。若请求超时导致保存结果未确认，先在 Zotero 核对，再勾选允许重试，避免重复创建。
+导入保存标题、作者、摘要、日期、DOI、arXiv 标识、链接和标签。arXiv 论文会尝试下载 PDF 文件，其他论文可由 Zotero 查找可用全文。结果分别显示条目与 PDF 的保存状态。需要在浏览器登录的论文，可打开原文后使用 Chrome 的 Zotero Connector；已有条目可以在 Zotero 中使用「查找全文」补附件。已在目标文献库中的论文按 arXiv ID、DOI 或规范化标题跳过，不会移动已有条目到另一个集合。成功项和已存在项从勾选中移除，失败项可以重试。若请求超时导致保存结果未确认，先在 Zotero 核对，再勾选允许重试，避免重复创建。
 
 此功能调用本机 `127.0.0.1:23119` 的 [Zotero Connector 接口](https://www.zotero.org/support/dev/client_coding/connector_http_server)，不需要 Zotero 云端密钥、Codex 或模型 token。设置中的 `zotero.sqlite` 必须对应当前打开的 Zotero 数据目录，供只读快照去重使用。所有保存操作由 Zotero 自己完成，应用不会直接修改其数据库。任务进度和未确认记录存放在本项目的本地 SQLite 中。
 
