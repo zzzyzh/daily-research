@@ -12,6 +12,7 @@ import httpx
 from . import store
 from .config import DATA, settings
 from .library import read_local
+from .zotero_pdf import save_pdf
 
 BASE_URL = 'http://127.0.0.1:23119'
 JOB_KEY = 'zotero:import'
@@ -54,34 +55,45 @@ def _request(client, endpoint, payload):
     raise ZoteroError(message, 503, uncertain)
 
 
-def _target(client):
+def _targets(client):
     data = _request(client, '/connector/getSelectedCollection', {})
     if not isinstance(data, dict) or not isinstance(data.get('libraryID'), int):
         raise ZoteroError('无法读取 Zotero 的目标文献库。', 502)
-    target_id = 'C' + str(data['id']) if data.get('id') else 'L' + str(data['libraryID'])
-    name = data.get('libraryName', 'Zotero')
-    path = []
-    for entry in data.get('targets', []):
-        level = entry.get('level', 0)
-        path = path[:level] + [entry.get('name', '')]
-        if entry.get('id') == target_id:
-            name = ' / '.join(path)
-            break
-    else:
-        if data.get('id'):
-            name += ' / ' + data.get('name', '')
+    library_id = data['libraryID']
+    target_id = 'C' + str(data['id']) if data.get('id') else 'L' + str(library_id)
     editable = bool(data.get('libraryEditable') and data.get('editable', True))
-    return {'id': target_id, 'name': name, 'library_id': data['libraryID'], 'editable': editable}
+    active = {'id': target_id, 'name': data.get('name') or data.get('libraryName') or 'Zotero',
+              'library_id': library_id, 'editable': editable}
+    targets = {}
+    path = []
+    entry_library = None
+    for entry in data.get('targets', []):
+        entry_id = entry.get('id', '')
+        level = entry.get('level', 0)
+        if re.fullmatch(r'L[1-9][0-9]*', entry_id):
+            entry_library = int(entry_id[1:])
+            path = []
+        elif entry_library is None or not re.fullmatch(r'C[1-9][0-9]*', entry_id):
+            continue
+        path = path[:level] + [entry.get('name', '')]
+        targets[entry_id] = {'id': entry_id, 'name': ' / '.join(path), 'library_id': entry_library,
+                             'editable': True, 'files_editable': entry.get('filesEditable', True)}
+    if target_id in targets:
+        active['name'] = targets[target_id]['name']
+    return active, targets
 
 
 def connection_status():
     try:
         with _client() as client:
-            target = _target(client)
-        return {'connected': True, 'editable': target['editable'], 'target': target,
-                'message': '已连接本机 Zotero' if target['editable'] else '当前集合不可写，请在 Zotero 中选择可编辑的文献库或集合。'}
+            active, targets = _targets(client)
+        # The Connector initially saves in the desktop's active library.
+        available = [target for target in targets.values() if target['library_id'] == active['library_id']]
+        default = targets.get(active['id']) or (available[0] if available else None)
+        return {'connected': True, 'editable': bool(available), 'target': default, 'targets': available,
+                'message': '已连接本机 Zotero' if available else '请在 Zotero 中打开可写文献库，再刷新集合。'}
     except ZoteroError as exc:
-        return {'connected': False, 'editable': False, 'target': None, 'message': str(exc)}
+        return {'connected': False, 'editable': False, 'target': None, 'targets': [], 'message': str(exc)}
 
 
 def job_status():
@@ -93,7 +105,7 @@ def job_status():
 def _save(job, uncertain=None):
     job['counts'] = {s: sum(r['status'] == s for r in job['results'])
                      for s in ('imported', 'existing', 'failed', 'uncertain')}
-    job['processed'] = sum(job['counts'].values())
+    job['processed'] = sum(job['counts'].values()) - sum(r.get('pdf_status') == 'pending' for r in job['results'])
     with store.connection() as db:
         db.execute('INSERT OR REPLACE INTO kv VALUES (?,?)', (JOB_KEY, store.dumps(job)))
         if uncertain is not None:
@@ -110,6 +122,8 @@ def recover():
         if not job['running']:
             return
         for row in job['results']:
+            if row.get('pdf_status') == 'pending':
+                row.update(pdf_status='uncertain', pdf_message='服务重启，PDF 保存未获确认，请在 Zotero 核对。')
             if row['status'] == 'importing':
                 row.update(status='uncertain', message='服务重启，保存结果未确认，请先在 Zotero 中核对。')
             elif row['status'] == 'pending':
@@ -122,9 +136,19 @@ def _doi(value):
     return re.sub(r'^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)', '', str(value or '').strip(), flags=re.I).lower()
 
 
+def _paper_doi(paper):
+    doi = _doi(paper.get('doi'))
+    if doi:
+        return doi
+    url = urlparse(paper.get('url') or '')
+    if url.hostname in ('doi.org', 'dx.doi.org') and re.fullmatch(r'10\.\d{4,9}/\S+', url.path.lstrip('/')):
+        return url.path.lstrip('/').lower()
+    return ''
+
+
 def _arxiv_id(paper):
     links = paper.get('links', {})
-    for url in (links.get('arxiv'), links.get('hf'), paper.get('url')):
+    for url in (links.get('arxiv'), links.get('hf'), paper.get('url'), paper.get('pdf')):
         aid = store.arxiv_id(url)
         if aid:
             return aid
@@ -137,7 +161,7 @@ def _arxiv_id(paper):
 def _identifiers(paper):
     result = set()
     aid = _arxiv_id(paper)
-    doi = _doi(paper.get('doi'))
+    doi = _paper_doi(paper)
     title = store.normalized_title(paper.get('title', ''))
     if aid:
         result.add(('arxiv', aid.casefold()))
@@ -167,7 +191,7 @@ def to_item(paper):
     tags = list(dict.fromkeys(['Daily Research'] + [str(t) for t in paper.get('tags', []) if t]))
     item = {'id': paper['id'], 'itemType': 'preprint' if aid else 'journalArticle',
             'title': paper['title'], 'abstractNote': paper.get('abstract', ''), 'creators': creators,
-            'date': paper.get('published', ''), 'url': url, 'DOI': _doi(paper.get('doi')),
+            'date': paper.get('published', ''), 'url': url, 'DOI': _paper_doi(paper),
             'tags': [{'tag': tag} for tag in tags], 'attachments': []}
     extra = ['Imported from Daily Research']
     if aid:
@@ -201,11 +225,12 @@ def start(ids, target_id, retry_uncertain=False):
             raise ZoteroError('已有 Zotero 导入任务正在运行，请等待完成。', 409) from exc
         papers = _papers(ids)
         with _client() as client:
-            target = _target(client)
-        if not target['editable']:
-            raise ZoteroError('Zotero 当前目标不可写，请选择可编辑的集合后重新检测。', 409)
-        if target['id'] != target_id:
-            raise ZoteroError('Zotero 的目标集合已改变，请重新检测并确认导入位置。', 409)
+            active, targets = _targets(client)
+        target = targets.get(target_id)
+        if target is None:
+            raise ZoteroError('所选集合已删除或不可写，请刷新集合后再试。', 409)
+        if target['library_id'] != active['library_id']:
+            raise ZoteroError('请在 Zotero 中打开所选集合所在的文献库，再刷新集合。', 409)
         config = settings()
         try:
             library, _ = read_local(config.zotero_path)
@@ -221,7 +246,8 @@ def start(ids, target_id, retry_uncertain=False):
         job = {'id': uuid.uuid4().hex, 'running': True, 'status': 'running', 'target': target,
                'total': len(papers), 'started': datetime.now(timezone.utc).isoformat(),
                'message': '准备导入所选论文', 'error': '',
-               'results': [{'id': p['id'], 'title': p['title'], 'status': 'pending', 'message': ''} for p in papers]}
+               'results': [{'id': p['id'], 'title': p['title'], 'status': 'pending', 'message': '',
+                            'source_url': _http_url(p.get('url'))} for p in papers]}
         _save(job)
         response = json.loads(json.dumps(job))
         thread = threading.Thread(target=_run, args=(job, papers, existing, at_target, config, retry_uncertain, guard), daemon=True)
@@ -254,7 +280,9 @@ def _run(job, papers, existing, at_target, config, retry_uncertain, guard):
                     _save(job)
                     continue
                 if identifiers & existing:
-                    row.update(status='existing', message='目标文献库已存在，已跳过；不会移动已有论文。')
+                    message = ('所选位置已有此论文。' if identifiers & at_target
+                               else '此论文已在同一文献库的其他位置。可在 Zotero 将现有条目添加到所选集合。')
+                    row.update(status='existing', message=message)
                     uncertain.pop(identity, None)
                     _save(job, uncertain)
                     continue
@@ -262,9 +290,12 @@ def _run(job, papers, existing, at_target, config, retry_uncertain, guard):
                     row.update(status='uncertain', message='上次保存结果未确认，请在 Zotero 核对后勾选允许重试。')
                     _save(job)
                     continue
-                target = _target(client)
-                if not target['editable'] or target['id'] != job['target']['id']:
-                    raise ZoteroError('Zotero 目标集合已改变或不可写，剩余论文未导入；请重新检测。', 409)
+                active, targets = _targets(client)
+                target = targets.get(job['target']['id'])
+                if not target or active['library_id'] != target['library_id']:
+                    raise ZoteroError('所选集合不可用，或 Zotero 已切换文献库。请刷新集合。', 409)
+                if not active['editable']:
+                    raise ZoteroError('请在 Zotero 中选择该文献库内任意可写位置，再重新导入。', 409)
                 row.update(status='importing', message='正在保存到 Zotero')
                 job['message'] = f"正在导入 {job['processed'] + 1}/{job['total']}：{paper['title']}"
                 session_id = uuid.uuid4().hex
@@ -288,10 +319,20 @@ def _run(job, papers, existing, at_target, config, retry_uncertain, guard):
                     uncertain.pop(identity, None)
                     existing.update(identifiers)
                     at_target.update(identifiers)
+                    row['pdf_status'] = 'pending'
+                    job['message'] = f"正在获取 PDF：{paper['title']}"
+                    _save(job, uncertain)
+                    if target['files_editable']:
+                        row['pdf_status'], row['pdf_message'] = save_pdf(
+                            client, session_id, paper['id'], _arxiv_id(paper), config)
+                    else:
+                        row.update(pdf_status='unavailable', pdf_message='该文献库未开放附件写入权限。')
                 _save(job, uncertain)
     except Exception as exc:
         job['error'] = str(exc) if isinstance(exc, ZoteroError) else '导入中断，请查看逐篇结果后重试。'
         for row in job['results']:
+            if row.get('pdf_status') == 'pending':
+                row.update(pdf_status='uncertain', pdf_message='PDF 保存未获确认，请在 Zotero 中核对。')
             if row['status'] == 'importing':
                 row.update(status='uncertain', message='保存结果未确认，请先在 Zotero 中核对。')
             elif row['status'] == 'pending':
@@ -316,7 +357,12 @@ def _run(job, papers, existing, at_target, config, retry_uncertain, guard):
             job['error'] = 'Zotero 导入结果已保留，页面文献状态更新失败，请重新读取文献库。'
         job.update(running=False, finished=datetime.now(timezone.utc).isoformat())
         job['status'] = 'partial' if any(r['status'] in ('failed', 'uncertain') for r in job['results']) else 'completed'
-        job['message'] = '导入完成' if job['status'] == 'completed' else '部分论文未完成导入，请查看结果'
+        if job['status'] == 'partial':
+            job['message'] = '部分论文未完成导入，请查看结果'
+        elif any(r.get('pdf_status') not in (None, 'attached') for r in job['results']):
+            job['message'] = '条目已处理，部分 PDF 未保存'
+        else:
+            job['message'] = '导入完成'
         try:
             _save(job, uncertain)
         finally:

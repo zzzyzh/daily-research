@@ -175,3 +175,5 @@
  .zotero-tools .button{min-height:36px}
  .paper-import-notes .icon-button{min-height:32px}
 }
+
+#zotero-collection{display:block;width:100%;min-width:0;max-width:100%}

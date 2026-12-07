@@ -3,13 +3,15 @@ import shutil
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
+from io import BytesIO
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from daily_paper import store, zotero
+from daily_paper import store, zotero, zotero_pdf
 from daily_paper.app import app
 from daily_paper.config import Settings, save_settings
 
@@ -59,9 +61,16 @@ class Connector:
         self.target = {'libraryID': 1, 'libraryName': 'Papers', 'libraryEditable': True, 'editable': True,
                        'id': 7, 'name': 'Methods', 'targets': [
                            {'id': 'L1', 'name': 'Papers', 'level': 0},
-                           {'id': 'C7', 'name': 'Methods', 'level': 1}]}
+                           {'id': 'C7', 'name': 'Methods', 'level': 1},
+                           {'id': 'C8', 'name': 'Reading', 'level': 2},
+                           {'id': 'L2', 'name': 'Group', 'level': 0},
+                           {'id': 'C22', 'name': 'Archive', 'level': 1}]}
         self.saves = []
         self.updates = []
+        self.attachments = []
+        self.resolver_available = False
+        self.resolver_requests = []
+        self.attachment_code = 201
         self.on_update = lambda request: httpx.Response(200, json={})
         self.on_save = lambda request: httpx.Response(201)
         self.online = True
@@ -73,6 +82,14 @@ class Connector:
             raise httpx.ConnectError('Zotero closed', request=request)
         if request.url.path == '/connector/getSelectedCollection':
             return httpx.Response(200, json=self.target)
+        if request.url.path == '/connector/saveAttachment':
+            self.attachments.append((request.headers, request.content))
+            return httpx.Response(self.attachment_code)
+        if request.url.path == '/connector/hasAttachmentResolvers':
+            return httpx.Response(200, json=self.resolver_available)
+        if request.url.path == '/connector/saveAttachmentFromResolver':
+            self.resolver_requests.append(json.loads(request.content))
+            return httpx.Response(201)
         if request.url.path == '/connector/updateSession':
             self.updates.append(json.loads(request.content))
             return self.on_update(request)
@@ -86,6 +103,14 @@ def connector(monkeypatch, library):
     mock = Connector()
     transport = httpx.MockTransport(mock.handle)
     monkeypatch.setattr(zotero, '_client', lambda: httpx.Client(base_url=zotero.BASE_URL, transport=transport))
+
+    @contextmanager
+    def download(url, config):
+        assert url.startswith('https://arxiv.org/pdf/')
+        data = b'%PDF-1.7\nfixture bytes'
+        yield BytesIO(data), len(data)
+
+    monkeypatch.setattr(zotero_pdf, '_download', download)
     return mock
 
 
@@ -116,7 +141,8 @@ def result_states(job):
 def test_metadata_and_per_library_deduplication(api, connector, library):
     before = library.read_bytes()
     target = api.get('/api/zotero/status').json()['target']
-    assert target == {'id': 'C7', 'library_id': 1, 'name': 'Papers / Methods', 'editable': True}
+    assert target == {'id': 'C7', 'library_id': 1, 'name': 'Papers / Methods',
+                      'editable': True, 'files_editable': True}
     paper = {'title': 'Group library paper', 'authors': ['Ada Lovelace', '机器人实验室'],
              'abstract': 'Policy evaluation', 'published': '2026-11-30', 'tags': ['cs.RO'],
              'url': 'https://arxiv.org/abs/2612.00042v2', 'pdf': 'https://arxiv.org/pdf/2612.00042',
@@ -150,10 +176,13 @@ def test_invalid_batch_origin_and_unavailable_target_never_save(api, connector):
     assert submit(api, ids, url='https://example.org/').status_code == 422
     assert api.post(IMPORT, json={'paper_ids': ids, 'target_id': 'C7'},
                     headers={'Origin': 'https://example.org'}).status_code == 403
-    assert submit(api, ids, target_id='C8').status_code == 409
-    connector.target['editable'] = False
+    assert submit(api, ids, target_id='C999').status_code == 409
+    assert submit(api, ids, target_id='C22').status_code == 409
+    old_targets = connector.target['targets']
+    connector.target['targets'] = []
     assert not api.get('/api/zotero/status').json()['editable']
     assert submit(api, ids).status_code == 409
+    connector.target['targets'] = old_targets
     connector.online = False
     assert not api.get('/api/zotero/status').json()['connected']
     assert submit(api, ids).status_code == 503
@@ -189,11 +218,11 @@ def test_partial_import_and_explicit_retry(api, connector, uncertain_response):
     assert len(connector.saves) == 5
 
 
-def test_target_change_preserves_completed_items(api, connector):
+def test_library_change_preserves_completed_items(api, connector):
     ids = store.ingest(DAY, [{'title': 'First'}, {'title': 'Second'}, {'title': 'Third'}])
 
     def switch_target(request):
-        connector.target.update(id=9, name='Other collection')
+        connector.target.update(libraryID=2, id=22, name='Archive')
         return httpx.Response(201)
 
     connector.on_save = switch_target
@@ -353,3 +382,43 @@ def test_wrong_collection_cannot_resolve_unconfirmed_destination(api, connector,
     assert result_states(finished(api)) == ['existing']
     assert len(connector.saves) == len(connector.updates) == 1
     assert not store.get_kv(zotero.UNCERTAIN_KEY)
+
+
+def test_select_nested_collection_from_root_and_attach_pdf(api, connector):
+    connector.target.update(id=None, name='Papers')
+    status = api.get('/api/zotero/status').json()
+    assert status['target']['id'] == 'L1'
+    assert [(target['id'], target['name']) for target in status['targets']] == [
+        ('L1', 'Papers'), ('C7', 'Papers / Methods'), ('C8', 'Papers / Methods / Reading')]
+    ids = store.ingest(DAY, [{'title': 'Nested collection PDF', 'url': 'https://arxiv.org/abs/2612.00042'}])
+    assert submit(api, ids, target_id='C8').status_code == 202
+    job = finished(api)
+    assert job['target']['id'] == 'C8'
+    assert job['results'][0]['status'] == 'imported'
+    assert job['results'][0]['pdf_status'] == 'attached'
+    save, = connector.saves
+    assert connector.updates == [{'sessionID': save['sessionID'], 'target': 'C8'}]
+    (headers, pdf), = connector.attachments
+    assert headers['content-type'] == 'application/pdf'
+    assert int(headers['content-length']) == len(pdf)
+    assert pdf.startswith(b'%PDF-')
+    assert json.loads(headers['X-Metadata']) == {
+        'sessionID': save['sessionID'], 'parentItemID': ids[0],
+        'title': 'Full Text PDF', 'url': 'https://arxiv.org/pdf/2612.00042'}
+
+
+def test_missing_pdf_preserves_item_and_falls_back_to_resolver(api, connector):
+    connector.attachment_code = 200  # The Connector responds 200 for a non-writable file target.
+    ids = store.ingest(DAY, [{'title': 'PDF refused', 'url': 'https://arxiv.org/abs/2612.00045'}])
+    assert submit(api, ids).status_code == 202
+    row = finished(api)['results'][0]
+    assert row['status'] == 'imported' and row['pdf_status'] == 'failed'
+    assert store.papers_for(DAY)[0]['evidence']['in_library']
+    assert not connector.resolver_requests
+
+    connector.resolver_available = True
+    ids = store.ingest(DAY, [{'title': 'Publisher paper', 'url': 'https://doi.org/10.9999/example'}])
+    assert submit(api, ids).status_code == 202
+    assert finished(api)['results'][0]['pdf_status'] == 'attached'
+    assert connector.saves[-1]['items'][0]['DOI'] == '10.9999/example'
+    assert connector.resolver_requests[-1]['itemID'] == ids[0]

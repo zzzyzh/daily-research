@@ -39,10 +39,10 @@
 <dialog id="zotero-dialog" aria-labelledby="zotero-title">
 <div class="zotero-heading"><h2 id="zotero-title" tabindex="-1" autofocus>导入 Zotero</h2><form method="dialog"><button class="dialog-close" aria-label="关闭任务窗口">×</button></form></div>
 <div id="zotero-prepare">
- <div class="zotero-target"><div><h3>保存位置</h3><strong id="zotero-target" role="status"></strong></div><button type="button" class="button small" id="zotero-detect">重新检测</button></div>
- <p id="zotero-target-note" class="zotero-note">要更换位置，请在 Zotero 中选中目标集合，再点「重新检测」。</p>
+ <div class="zotero-target"><div><h3 id="zotero-target-label">保存位置</h3><select class="select" id="zotero-collection" aria-labelledby="zotero-target-label" hidden></select><strong id="zotero-target" role="status"></strong></div><button type="button" class="button small" id="zotero-detect">重新检测</button></div>
+ <p id="zotero-target-note" class="zotero-note">选择本机 Zotero 中接收论文的集合。</p>
  <h3 id="zotero-selected-heading">待导入论文</h3><ol id="zotero-titles" class="zotero-list" aria-labelledby="zotero-selected-heading"></ol>
- <p id="zotero-meta-note" class="zotero-note">保存标题、作者、摘要、DOI、链接和标签。PDF 需另行下载。</p>
+ <p id="zotero-meta-note" class="zotero-note">保存论文信息，并尝试下载 PDF 附件。</p>
  <label id="zotero-review" hidden><input type="checkbox" id="zotero-reviewed"><span id="zotero-review-label">我已在 Zotero 核对，允许重试未确认项</span></label>
  <p id="zotero-submit-error" class="zotero-error" role="alert" hidden></p>
 </div>

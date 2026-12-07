@@ -17,6 +17,7 @@ function importTask(kind){
  return {kind,papers:new Map(),mode:'prepare',connection:null,job:null,reading:null,detecting:null,starting:false,sending:false,reviewed:false,readError:'',submitError:'',reviewIds:new Set(),timer:null};
 }
 const zotero=importTask('zotero'),reminders=importTask('reminders');
+zotero.targetId='';
 let activeImport=zotero,markingDeep=false;
 const activityMetrics={
  tokens:{label:'模型用量',unit:'tokens',basis:'按每日流程实际启动的日期，汇总流程中已记录的 token 用量。'},
@@ -259,7 +260,10 @@ async function detectImportTarget(task){
  if(task.detecting)return task.detecting;
  if(task.sending)return;
  task.connection=null;task.submitError='';task.reviewed=false;
- task.detecting=api('/'+task.kind+'/status').then(connection=>{task.connection=connection}).catch(err=>{
+ task.detecting=api('/'+task.kind+'/status').then(connection=>{
+  task.connection=connection;
+  if(task===zotero&&!selectedZoteroTarget())task.targetId=connection.target?.id||'';
+ }).catch(err=>{
   task.connection={message:'连接失败。'+err.message};
  }).finally(()=>{task.detecting=null;renderImportDialog(task)});
  renderImportDialog(task);
@@ -271,9 +275,12 @@ function needsReview(task){
 function unfinishedPapers(task){
  return (task.job?.results||[]).filter(row=>row.status!=='imported'&&row.status!=='existing');
 }
+function selectedZoteroTarget(){
+ return zotero.connection?.targets?.find(target=>target.id===zotero.targetId);
+}
 function targetReady(task){
  const connection=task.connection;
- return task===reminders?connection?.available&&connection.installed:connection?.connected&&connection.editable&&connection.target?.id;
+ return task===reminders?connection?.available&&connection.installed:connection?.connected&&selectedZoteroTarget();
 }
 function canSubmitImport(task){
  return Boolean(task.mode==='prepare'&&task.papers.size&&task.papers.size<=batchLimit&&targetReady(task)&&
@@ -294,15 +301,25 @@ function renderImportDialog(task){
  $('#zotero-retry').hidden=true;
  if(prepare){
   const connection=task.connection;
-  const target=reminder?(connection?.target||'项目 / Paper'):(connection?.target?.name||'');
   const ready=targetReady(task);
-  $('#zotero-target-note').textContent=reminder?'在「项目」列表的「Paper」父提醒下添加子任务。':'要更换位置，请在 Zotero 中选中目标集合，再点「重新检测」。';
+  const collection=$('#zotero-collection');
+  collection.hidden=reminder||!connection?.targets?.length;
+  if(!collection.hidden){
+   const options=connection.targets.map(target=>`<option value="${esc(target.id)}">${esc(target.name)}</option>`).join('');
+   if(collection.innerHTML!==options)collection.innerHTML=options;
+   collection.value=task.targetId;
+   collection.disabled=Boolean(task.detecting||task.sending);
+  }
+  $('#zotero-target-note').textContent=reminder?'在「项目」列表的「Paper」父提醒下添加子任务。':'选择当前 Zotero 文献库中的集合。要导入到其他文献库，请在 Zotero 中切换文献库后刷新。';
   if(reminder&&connection?.available&&!connection.installed)$('#zotero-target-note').textContent='请按 README 安装「'+(connection.shortcut||'Daily Research - Add Paper')+'」快捷指令，再重新检测。';
-  $('#zotero-meta-note').textContent=reminder?'每条子任务只保存完整论文标题，加入后会标为精读。':'保存标题、作者、摘要、DOI、链接和标签。PDF 需另行下载。';
+  $('#zotero-meta-note').textContent=reminder?'每条子任务只保存完整论文标题，加入后会标为精读。':
+   selectedZoteroTarget()?.files_editable===false?'这个文献库允许保存论文条目，但没有附件写入权限。':'保存论文信息，并尝试下载 PDF 附件。下载结果会逐篇显示。';
   $('#zotero-review-label').textContent='我已在'+(reminder?'提醒事项':' Zotero ')+'核对，允许重试未确认项';
   $('#zotero-reviewed').checked=task.reviewed;
-  $('#zotero-target').textContent=task.detecting?(reminder?'正在检测快捷指令…':'正在检测 Zotero…'):ready?target:
-   [target,connection?.message||'请重新检测保存位置。'].filter(Boolean).join(' · ');
+  $('#zotero-target').hidden=!collection.hidden;
+  $('#zotero-target').textContent=task.detecting?(reminder?'正在检测快捷指令…':'正在读取 Zotero 集合…'):
+   ready&&reminder?(connection.target||'项目 / Paper'):(connection?.message||'请重新检测保存位置。');
+  $('#zotero-detect').textContent=reminder?'重新检测':'刷新集合';
   $('#zotero-detect').disabled=Boolean(task.detecting||task.sending);
   $('#zotero-selected-heading').textContent=`待${verb}论文（${task.papers.size} 篇）`;
   $('#zotero-titles').innerHTML=Array.from(task.papers.values(),title=>`<li>${esc(title)}</li>`).join('');
@@ -326,9 +343,19 @@ function renderImportDialog(task){
  if(job?.running){bar.max=job.total||1;bar.value=job.processed||0}
  const labels={imported:'已'+verb,existing:'已存在',failed:'失败',uncertain:'未确认'};
  $('#zotero-counts').textContent=hasJob?Object.entries(labels).map(([key,label])=>label+' '+number(job.counts?.[key])).join(' · '):'';
+ if(!reminder&&job?.results?.some(row=>row.pdf_status)){
+  const withPDF=job.results.filter(row=>row.pdf_status==='attached').length;
+  $('#zotero-counts').textContent+=` · PDF 已保存 ${number(withPDF)}`;
+ }
  $('#zotero-job-message').textContent=[...new Set([job?.message,job?.error].filter(Boolean))].join(' ');
  const rowLabels={...labels,pending:'待处理',importing:verb+'中'};
- $('#zotero-results').innerHTML=(job?.results||[]).map(row=>`<li><span class="zotero-row-state" data-status="${esc(row.status)}">${rowLabels[row.status]||esc(row.status)}</span><div>${esc(row.title||row.id)}${row.message?`<small>${esc(row.message)}</small>`:''}</div></li>`).join('');
+ $('#zotero-results').innerHTML=(job?.results||[]).map(row=>{
+  const pdf=row.pdf_status==='pending'?'正在获取 PDF…':row.pdf_message;
+  const source=safeUrl(row.source_url);
+  const openSource=pdf&&row.pdf_status!=='attached'&&row.pdf_status!=='pending'&&source!=='#'
+   ?` <a href="${source}" target="_blank" rel="noreferrer">打开原文</a>`:'';
+  return `<li><span class="zotero-row-state" data-status="${esc(row.status)}">${rowLabels[row.status]||esc(row.status)}</span><div>${esc(row.title||row.id)}${row.message?`<small>${esc(row.message)}</small>`:''}${pdf?`<small>${esc(pdf)}${openSource}</small>`:''}</div></li>`;
+ }).join('');
  if(hasJob&&!job.running&&unfinishedPapers(task).length){
   const retry=$('#zotero-retry');
   retry.hidden=false;retry.disabled=Boolean(task.reading||task.readError);
@@ -349,7 +376,7 @@ async function submitImport(task){
  if(!canSubmitImport(task))return;
  const previousId=task.job?.id;
  const body={paper_ids:[...task.papers.keys()],retry_uncertain:needsReview(task)&&task.reviewed};
- if(task===zotero)body.target_id=task.connection.target.id;
+ if(task===zotero)body.target_id=task.targetId;
  task.sending=true;task.submitError='';
  renderImportDialog(task);updatePaperSelection();
  try{
@@ -503,6 +530,7 @@ document.addEventListener('change',async e=>{
   for(const box of document.querySelectorAll('[data-zotero-paper]'))selectPaper(box,t.checked);
   updatePaperSelection();
  }
+ if(t.id==='zotero-collection'){zotero.targetId=t.value;renderImportDialog(zotero)}
  if(t.id==='zotero-reviewed'){activeImport.reviewed=t.checked;$('#zotero-confirm').disabled=!canSubmitImport(activeImport)}
  if(['stats-mode','stats-range','stats-year','stats-month'].includes(t.id)){
   if(!t.reportValidity())return;
