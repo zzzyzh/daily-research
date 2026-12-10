@@ -26,6 +26,7 @@ Daily Research 将论文发现、个性化推荐与每日阅读记录放在同�
 - **可解释的推荐**：展示最近邻参考文献、共同关键词、排序方式与相关分；识别已在 Zotero 中的论文。
 - **每日阅读页面**：日期切换、全文元数据搜索、来源筛选、相关性／日期／HF 热度／AI 评价排序。
 - **阅读记录**：收藏、已读、隐藏已读、跨日期归档；重复同步保留阅读状态。
+- **归档检索与清理**：按归档日期范围和关键词检索历史论文；可删除某日期之前的全部记录，或设置只保留最近 N 天，收藏和精读论文始终保留。页面地址会记住所选日期和检索条件，刷新后不丢失。
 - **可选 AI 解读**：通过标准 OpenAI Chat Completions 接口生成中文摘要、相关性分析与单独的 AI 评价分。
 - **从 Daily Research 提炼 Idea**：从当日推荐中选择最多 16 篇覆盖不同领域的论文，分「候选生成 → 独立审阅」两次模型调用，产出 3–5 个有来源与最小实验计划的研究提案。
 - **一键 Markdown 导出**：完整论文记录保存为 `data/exports/YYYY-MM-DD_papers.md`，Idea 生成成功后自动保存为 `YYYY-MM-DD_ideas.md`。
@@ -364,6 +365,8 @@ daily-research/
 │   ├── usage.py             # 按运行与阶段记录模型 token
 │   ├── service.py           # 同步编排、进度、每日调度
 │   ├── store.py             # SQLite、跨来源去重、每日记录
+│   ├── archive.py           # 归档检索、按日期清理、自动保留天数
+│   ├── archive_routes.py    # 检索与清理接口
 │   └── static/
 │       ├── index.html       # 阅读工作台
 │       ├── style.css        # 响应式布局
@@ -428,7 +431,9 @@ node --check daily_paper/static/app.js
 | GET | `/api/status` | 配置、文献画像、同步进度 |
 | GET | `/api/papers?day=YYYY-MM-DD` | 当日论文 |
 | GET | `/api/papers?saved=true` | 收藏列表，附最近一次排序依据 |
-| GET | `/api/history` | 归档和同步日志 |
+| GET | `/api/history` | 归档、同步日志和本地数据库大小 |
+| GET | `/api/archive/search?q=&start=&end=` | 按归档日期范围和关键词检索论文 |
+| GET / POST | `/api/archive/cleanup` | 预览（`?before=YYYY-MM-DD`）／执行（JSON `{ "before": "YYYY-MM-DD" }`）删除该日期之前的记录 |
 | POST | `/api/sync` | 仅同步论文，JSON `{ "day": "YYYY-MM-DD" }` |
 | GET / POST | `/api/workflow` | 查询／启动完整流程；POST JSON 支持 `day` |
 | POST | `/api/library/sync` | 刷新本机 Zotero |
@@ -453,6 +458,7 @@ node --check daily_paper/static/app.js
 ## 数据与运行边界
 
 - 收藏、阅读状态、文献画像和模型结果都在本机 `data/`。备份时可关闭服务后复制整个目录。
+- 「每日归档」页的清理会删除所选日期之前的每日论文记录、同步记录、流程／Idea 记录与 Markdown 导出，并压缩数据库；收藏或标为精读的论文保留在对应清单中，阅读活动统计不删除。清理无法撤销，需要保留时先备份 `data/`。
 - 默认没有多用户账户系统，仅供本机使用；CLI 固定监听回环地址。外网发布需要另行设计认证与部署。
 - 基础推荐使用文献元数据，不读取或上传 PDF 全文。模型摘要也基于摘要，实验细节以原文为准。
 - 数据源失败时保留已有记录，成功的其他来源仍可入库；错误会显示在同步详情里。

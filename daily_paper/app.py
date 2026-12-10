@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .config import ROOT, DATA, Settings, settings, save_settings, today
-from . import service, store, workflow, stats, zotero, reminders
+from . import archive, service, store, workflow, stats, zotero, reminders
 from .library import parse_library
 from .sources import parse_scholar
 
@@ -57,7 +57,7 @@ def status():
     return {'today':today(),'job':service.job,'profile':service.profile(),'settings':settings().model_dump(),'workflow':workflow.status()}
 
 @app.get('/api/history')
-def history(): return store.history()
+def history(): return {**store.history(),'storage':archive.storage()}
 
 @app.get('/api/papers')
 def papers(day:str='',saved:bool=False,deep_read:bool=False):
@@ -199,3 +199,6 @@ app.include_router(zotero_router)
 
 from .reminder_routes import router as reminder_router
 app.include_router(reminder_router)
+
+from .archive_routes import router as archive_router
+app.include_router(archive_router)

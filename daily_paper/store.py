@@ -91,6 +91,9 @@ def ingest(day, papers):
             ids.append(pid)
     return list(dict.fromkeys(ids))
 
+def paper_row(r):
+    return {**json.loads(r['metadata']),'saved':bool(r['saved']),'read':bool(r['read']),'deep_read':bool(r['deep_read']),'score':r['score'],'evidence':json.loads(r['evidence']),'sources':json.loads(r['day_sources'])}
+
 def papers_for(day=None, deep_read=False):
     with connection() as db:
         if day:
@@ -98,7 +101,7 @@ def papers_for(day=None, deep_read=False):
         else: rows=db.execute("""SELECT p.*,COALESCE(d.score,0) AS score,COALESCE(d.evidence,'{}') AS evidence,COALESCE(d.sources,'[]') AS day_sources
             FROM papers p LEFT JOIN daily d ON d.paper_id=p.id AND d.day=(SELECT MAX(d2.day) FROM daily d2 WHERE d2.paper_id=p.id)
             WHERE (?=1 AND p.deep_read=1) OR (?=0 AND p.saved=1) ORDER BY d.day DESC,d.score DESC""", (int(deep_read), int(deep_read))).fetchall()
-    return [{**json.loads(r['metadata']),'saved':bool(r['saved']),'read':bool(r['read']),'deep_read':bool(r['deep_read']),'score':r['score'],'evidence':json.loads(r['evidence']),'sources':json.loads(r['day_sources'])} for r in rows]
+    return [paper_row(r) for r in rows]
 
 def save_scores(day,ranked):
     with connection() as db:

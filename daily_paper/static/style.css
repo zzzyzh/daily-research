@@ -177,3 +177,14 @@
 }
 
 #zotero-collection{display:block;width:100%;min-width:0;max-width:100%}
+.archive-fields{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-top:18px}
+.archive-fields .field{min-width:170px}
+.archive-fields .grow{flex:1;min-width:220px}
+.archive-search{padding:22px 28px}
+.archive-search .archive-fields{margin-top:0}
+.field-note{display:block;margin-top:12px;font-size:12px;line-height:1.7;color:var(--muted)}
+.cleanup-plan{min-height:1.8em;margin:12px 0 0;font-size:13px;line-height:1.8;color:#8c6e2d}
+.panel code{font-size:12px;background:#f4f7fb;border-radius:4px;padding:2px 6px;word-break:break-all}
+.archive-day{border:0;cursor:pointer}
+.archive-day:hover{color:var(--blue)}
+@media(max-width:700px){.archive-search{padding:20px}.archive-fields .field,.archive-fields .grow{min-width:100%}}

@@ -109,7 +109,10 @@ def synchronize(day=None, on_progress=None):
 
 def scheduler(stop):
     from zoneinfo import ZoneInfo
+    from . import archive
     while not stop.wait(30):
+        try: archive.apply_retention()
+        except Exception: traceback.print_exc()
         s=settings(); current=datetime.now(ZoneInfo(s.timezone)); day=current.date().isoformat()
         if not s.auto_sync or current.hour<s.sync_hour or job['running']: continue
         from . import workflow

@@ -37,6 +37,7 @@ class Settings(BaseModel):
     llm_model: str = 'gpt-6.2-sol-high'
     llm_reasoning_effort: str = 'high'
     llm_limit: int = Field(default=5, ge=1, le=50)
+    retention_days: int = Field(default=0, ge=0, le=3650)
 
     @field_validator('library_mode')
     @classmethod
