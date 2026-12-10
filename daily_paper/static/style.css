@@ -188,3 +188,5 @@
 .archive-day{border:0;cursor:pointer}
 .archive-day:hover{color:var(--blue)}
 @media(max-width:700px){.archive-search{padding:20px}.archive-fields .field,.archive-fields .grow{min-width:100%}}
+
+@media(max-width:700px){.top-actions{flex-wrap:wrap;justify-content:flex-end;gap:6px}.topbar{height:auto;min-height:65px;padding-block:8px}}

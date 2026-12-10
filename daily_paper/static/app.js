@@ -70,9 +70,13 @@ function workflowExport(kind,result){
  const link=result.download_url&&url?.origin===location.origin?`<a href="${esc(url.href)}" download>下载${title}</a>`:esc(result.filename||title);
  return `<div>${link}${result.path?`<small>${esc(result.path)}</small>`:''}</div>`;
 }
+function selectedWorkflow(){
+ const latest=state.status?.workflow;
+ return latest?.day===state.day?latest:state.dayWorkflow;
+}
 function renderWorkflow(){
  const current=state.status?.workflow;
- const run=current?.running||current?.day===state.day?current:state.dayWorkflow;
+ const run=current?.running?current:selectedWorkflow();
  const compact=state.view==='ideas';
  $('#workflow-panel').hidden=compact;
  $('#idea-workflow').hidden=!compact;
@@ -95,7 +99,8 @@ function renderWorkflow(){
   return `<li data-status="${esc(step.status||'pending')}"><div><strong>${esc(step.label||name)}</strong><span>${label}</span></div>${detail}</li>`;
  }).join('');
  const files=['papers','ideas'].map(kind=>workflowExport(kind,run.exports?.[kind])).join('');
- const alerts=[...new Set([run.error,...(run.warnings||[])].filter(Boolean))];
+ const sourceErrors=Object.entries(run.source_errors||{}).map(([source,reason])=>`${source} · ${reason}`);
+ const alerts=[...new Set([run.error,...sourceErrors,...(run.warnings||[]).filter(warning=>!sourceErrors.length||!warning.includes('来源未成功'))].filter(Boolean))];
  const counts=run.run_id&&['completed','completed_with_warnings'].includes(status)?`<span>${number(run.paper_count)} 篇论文 · ${number(run.idea_count)} 个 Idea</span>`:'';
  const markup=`<div class="workflow-title"><h2>每日流程</h2><span class="workflow-state" data-status="${esc(status)}">${runStates[status]||esc(status)}</span><span class="workflow-date">${esc(run.day||state.day)}</span>${counts}</div>
   ${status!=='idle'&&run.message&&!alerts.includes(run.message)?`<p class="workflow-message" role="status">${esc(run.message)}</p>`:''}
@@ -119,6 +124,10 @@ function updateControls(){
  const workflowBusy=Boolean(workflow?.running||state.startingWorkflow);
  const busy=workflowBusy||state.startingIdeas||state.status?.job.running||state.ideaJob?.running;
  document.querySelectorAll('[data-workflow]').forEach(button=>{button.disabled=Boolean(!state.status||loadingView||busy)});
+ const repair=$('#workflow-repair');
+ const resume=selectedWorkflow()?.repair_stage;
+ repair.disabled=Boolean(!resume||loadingView||busy);
+ repair.title=resume?`从「${stepNames[resume]}」继续`:'当前日期没有待修复的流程';
  const header=$('#workflow-button');
  header.textContent=workflow?.running?'每日流程运行中':state.startingWorkflow?'正在启动…':state.day&&state.day!==state.status?.today?'一键运行 '+state.day+' 流程':'一键运行今日流程';
  const generate=$('#generate-ideas');
@@ -482,17 +491,18 @@ function detail(id){const p=state.papers.find(p=>p.id===id);if(!p)return;
  <section class="detail-section"><h3>论文摘要</h3><p class="detail-abstract">${esc(p.abstract||'暂无摘要')}</p></section><section class="detail-section"><h3>为什么与你相关 · ${p.score.toFixed(1)} 分</h3><p class="status-note">${p.evidence.method==='semantic'?'语义与词汇混合匹配':'TF-IDF 词汇匹配'} · 参考 ${p.evidence.corpus_size||0} 篇文献 · 相关分是排序指标，不是概率。</p>${focus}${(p.evidence.matches||[]).map(m=>`<div class="detail-match">${m.url?`<a href="${safeUrl(m.url)}" target="_blank" rel="noreferrer">${esc(m.title)}</a>`:esc(m.title)}<span>与这篇 Zotero 文献的相似度指标 ${m.similarity.toFixed(1)}</span></div>`).join('')}<div class="topic-tags">${(p.evidence.terms||[]).map(t=>`<span>${esc(t)}</span>`).join('')}</div></section>`;
  $('#paper-dialog').showModal();
 }
-async function startWorkflow(){
+async function startWorkflow(repair=false){
  if(loadingView||state.startingWorkflow||state.startingIdeas||state.status.workflow?.running||state.ideaJob?.running||state.status.job.running)return;
+ if(repair&&!selectedWorkflow()?.repair_stage)return;
  state.startingWorkflow=true;
  startRevision++;
  updateControls();
  try{
-  const result=await api('/workflow',{method:'POST',body:{day:state.day}});
+  const result=await api('/workflow',{method:'POST',body:{day:state.day,repair}});
   state.status.workflow=result.workflow;
   if(result.workflow.day===state.day)state.dayWorkflow=result.workflow;
   renderWorkflow();
-  toast(result.reused?'已连接到正在运行的每日流程':'每日流程已启动');
+  toast(result.reused?'已连接到正在运行的每日流程':repair?'流程修复已启动':'每日流程已启动');
   if(!result.workflow.running)await load({preserveEdits:true});
  }catch(error){toast(error.message)}
  finally{state.startingWorkflow=false;updateControls()}
@@ -581,6 +591,7 @@ document.addEventListener('click',async e=>{
  if(t.id==='retry-stats')await load();
  if(t.dataset.day){state.day=t.dataset.day;await navigate('all')}
  if(t.hasAttribute('data-workflow'))await startWorkflow();
+ if(t.hasAttribute('data-workflow-repair'))await startWorkflow(true);
  if(t.dataset.import)$('#'+t.dataset.import+'-file').click();
  if(t.dataset.relevance){
   const id=t.dataset.relevance;const expanded=!state.expandedReasons.has(id);

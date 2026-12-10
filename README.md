@@ -435,7 +435,7 @@ node --check daily_paper/static/app.js
 | GET | `/api/archive/search?q=&start=&end=` | 按归档日期范围和关键词检索论文 |
 | GET / POST | `/api/archive/cleanup` | 预览（`?before=YYYY-MM-DD`）／执行（JSON `{ "before": "YYYY-MM-DD" }`）删除该日期之前的记录 |
 | POST | `/api/sync` | 仅同步论文，JSON `{ "day": "YYYY-MM-DD" }` |
-| GET / POST | `/api/workflow` | 查询／启动完整流程；POST JSON 支持 `day` |
+| GET / POST | `/api/workflow` | 查询／启动每日流程。POST 支持 `day` 和 `repair` |
 | POST | `/api/library/sync` | 刷新本机 Zotero |
 | POST | `/api/library/import` | 上传 JSON / BibTeX |
 | POST | `/api/scholar/import?day=YYYY-MM-DD` | 上传 Scholar 文件 |
@@ -454,6 +454,10 @@ node --check daily_paper/static/app.js
 | GET / POST | `/api/ideas` | 读取或启动 Idea；POST JSON 支持 `day` 和 `force` |
 | GET | `/api/ideas/status` | 查看真实生成／审阅阶段 |
 | GET | `/api/stats?days=365` | 滚动时段统计；也支持 `?year=2026` 或 `?year=2026&month=12` |
+
+## 修复每日流程
+
+切换到需要处理的日期，在「一键运行」旁点击「修复流程」。流程面板会显示具体来源错误。修复会补跑失败的来源，继续未完成的 Idea 或 Markdown 导出。已有草案、评审结果和导出文件可继续使用。若补抓改变了论文清单，流程会更新排序，再按新材料检查 Idea 和导出是否需要更新。
 
 ## 数据与运行边界
 

@@ -2,6 +2,8 @@ import json
 import fcntl
 import threading
 import traceback
+
+import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 from . import store
@@ -40,7 +42,18 @@ def rerank(day,s=None):
     store.save_scores(day,ranked)
     return {'method':method,'library_count':len(corpus),'paper_count':len(ranked)}
 
-def synchronize(day=None, on_progress=None):
+def _source_error(error):
+    if isinstance(error, httpx.HTTPStatusError):
+        code = error.response.status_code
+        if code == 429:
+            return 'HTTP 429：请求过多，等一段时间后再修复。'
+        return f'HTTP {code}：来源拒绝或无法处理本次请求。'
+    if isinstance(error, httpx.TransportError):
+        return '网络连接失败，请检查网络或代理设置。'
+    return str(error)
+
+
+def synchronize(day=None, on_progress=None, *, retry_report=None):
     if not lock.acquire(blocking=False): return None
     process_lock=open(DATA/'sync.lock','a')
     try: fcntl.flock(process_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -53,13 +66,25 @@ def synchronize(day=None, on_progress=None):
         job['message']=message
         if on_progress: on_progress(message)
     progress('正在读取 Zotero 文献库')
-    report={'sources':{},'warnings':[]}
-    with store.connection() as db:
-        rid=db.execute('INSERT INTO runs(day,started,status,report) VALUES (?,?,?,?)',(day,now(),'running','{}')).lastrowid
+    retrying = retry_report is not None
+    previous = retry_report or {}
+    previous_sources = previous.get('sources', {})
+    report = {'sources': {
+        name: result for name, result in previous_sources.items()
+        if name in s.sources and result.get('status') in ('ok', 'import')
+    }, 'warnings': []}
+    retry_sources = [name for name in s.sources if name not in report['sources']]
+    previous_ranking = previous.get('ranking', {})
+    # Compare actual archive data so a failed or empty retry can keep downstream results.
+    rid = None
     try:
-        try: refresh_library(s)
-        except Exception as e: report['warnings'].append('Zotero: '+str(e))
-        for source in s.sources:
+        before = store.papers_for(day) if retrying else None
+        with store.connection() as db:
+            rid=db.execute('INSERT INTO runs(day,started,status,report) VALUES (?,?,?,?)',(day,now(),'running','{}')).lastrowid
+        if not retrying:
+            try: refresh_library(s)
+            except Exception as e: report['warnings'].append('Zotero: '+str(e))
+        for source in retry_sources:
             progress('正在同步 '+{'hf':'Hugging Face','arxiv':'arXiv','scholar':'Google Scholar 提醒文件夹'}[source])
             try:
                 if source=='scholar':
@@ -80,28 +105,43 @@ def synchronize(day=None, on_progress=None):
                     papers,status=(fetch_arxiv if source=='arxiv' else fetch_hf)(day,s)
                     store.ingest(day,papers); report['sources'][source]=status
             except Exception as e:
-                report['sources'][source]={'status':'error','message':str(e),'count':0}
-        progress('正在计算与 Zotero 文献库的相关性')
-        try: report['ranking']=rerank(day,s)
-        except Exception as e:
-            report['warnings'].append('排序失败: '+str(e)); report['ranking']={'method':'failed'}
-        if s.llm_enabled and report.get('ranking',{}).get('method') not in ('failed','none'):
-            try:
-                from .llm import analyze
-                report['llm']=analyze(day,s,progress)
-            except Exception as e: report['warnings'].append('AI 解读: '+str(e))
-        successful=sum(x['status']=='ok' for x in report['sources'].values())
+                report['sources'][source]={'status':'error','message':_source_error(e),'count':0}
+        rows = store.papers_for(day)
+        reuse_ranking = retrying and previous_ranking.get('method') not in (None, 'failed') and rows == before
+        if reuse_ranking:
+            report['ranking'] = previous_ranking
+            report['warnings'].extend(previous.get('warnings', []))
+            if 'llm' in previous:
+                report['llm'] = previous['llm']
+        else:
+            if retrying:
+                try: refresh_library(s)
+                except Exception as e: report['warnings'].append('Zotero: '+str(e))
+            progress('正在计算与 Zotero 文献库的相关性')
+            try: report['ranking']=rerank(day,s)
+            except Exception as e:
+                report['warnings'].append('排序失败: '+str(e)); report['ranking']={'method':'failed'}
+            if s.llm_enabled and report.get('ranking',{}).get('method') not in ('failed','none'):
+                try:
+                    from .llm import analyze
+                    report['llm']=analyze(day,s,progress)
+                except Exception as e: report['warnings'].append('AI 解读: '+str(e))
+        successful = any(x['status'] == 'ok' or (x['status'] == 'import' and x.get('count'))
+                         for x in report['sources'].values())
         errors=any(x['status']=='error' for x in report['sources'].values())
         status='partial' if (errors or report['warnings']) else 'ok'
         if errors and not successful: status='error'
-        report['count']=len(store.papers_for(day))
+        report['count'] = len(rows)
+        if retrying:
+            report['papers_changed'] = not reuse_ranking
         with store.connection() as db:
             db.execute('UPDATE runs SET finished=?,status=?,report=? WHERE id=?',(now(),status,store.dumps(report),rid))
         job.update(message='同步完成' if status=='ok' else '同步结束，部分来源需要检查',result={'day':day,'status':status,**report})
         return job['result']
     except Exception as e:
         report['warnings'].append(str(e))
-        with store.connection() as db: db.execute('UPDATE runs SET finished=?,status=?,report=? WHERE id=?',(now(),'error',store.dumps(report),rid))
+        if rid is not None:
+            with store.connection() as db: db.execute('UPDATE runs SET finished=?,status=?,report=? WHERE id=?',(now(),'error',store.dumps(report),rid))
         job.update(message='同步失败：'+str(e),result={'day':day,'status':'error',**report})
         return job['result']
     finally:

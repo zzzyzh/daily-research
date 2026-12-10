@@ -10,6 +10,7 @@ router = APIRouter(prefix='/api/workflow')
 class WorkflowRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     day: str = ''
+    repair: bool = False
 
 
 def valid_day(value):
@@ -31,6 +32,6 @@ def status(day: str = ''):
 @router.post('')
 def start(body: WorkflowRequest):
     try:
-        return workflow.start(valid_day(body.day))
-    except workflow.WorkflowBusy as error:
+        return workflow.start(valid_day(body.day), repair=body.repair)
+    except (workflow.WorkflowBusy, workflow.NothingToRepair) as error:
         raise HTTPException(409, str(error)) from error
